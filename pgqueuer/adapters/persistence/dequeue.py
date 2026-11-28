@@ -1,24 +1,11 @@
-"""The dequeue statement, rendered once per concurrency-gate shape."""
+"""The dequeue statement: one text for workers without entrypoint limits, one for workers with."""
 
 from __future__ import annotations
 
-import dataclasses
-from datetime import timedelta
-from enum import Enum
-from typing import Literal, NamedTuple, assert_never
-
-from pgqueuer.adapters.persistence.composer import Cte, QueryTemplate, TemplateComposer
+from pgqueuer.adapters.persistence.composer import block
 from pgqueuer.domain.settings import QualifiedNames
-from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
-
-class DequeueShape(Enum):
-    """The concurrency gates a dequeue statement renders."""
-
-    no_gates = "no_gates"
-    entrypoint_gate = "entrypoint_gate"
-    global_gate = "global_gate"
-    both_gates = "both_gates"
+FINAL = "SELECT * FROM claimed ORDER BY priority DESC, id ASC;"
 
 
 def due(alias: str = "") -> str:
@@ -27,515 +14,329 @@ def due(alias: str = "") -> str:
     return f"{column} <= NOW()"
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class DequeueArgs:
-    """The values one dequeue call renders and binds."""
-
-    batch_size: int
-    entrypoints: list[QueueEntrypoint]
-    concurrency_limits: list[int]
-    queue_manager_id: QueueManagerId
-    global_concurrency_limit: int | None
-    heartbeat_timeout: timedelta
-
-    def __post_init__(self) -> None:
-        if len(self.entrypoints) != len(self.concurrency_limits):
-            raise ValueError("entrypoints and concurrency_limits must be the same length")
-        # batch_size is rendered into the SQL text, where a bool would render as True.
-        if isinstance(self.batch_size, bool) or self.batch_size < 1:
-            raise ValueError("batch_size must be a positive integer")
+def statement(*ctes: str) -> str:
+    """Chain the CTEs a call needs into one statement; an empty one is left out."""
+    return "WITH\n" + ",\n\n".join(block(cte) for cte in ctes if cte) + "\n" + FINAL
 
 
-class DequeueCacheKey(NamedTuple):
-    shape: DequeueShape
-    batch_size: int
-
-
-def dequeue_shape(args: DequeueArgs) -> DequeueShape:
-    """Select the gates a call needs; an entrypoint limit of 0 means unlimited."""
-    entrypoint_gated = any(limit > 0 for limit in args.concurrency_limits)
-    budget_gated = args.global_concurrency_limit is not None
-    if entrypoint_gated and budget_gated:
-        return DequeueShape.both_gates
-    if entrypoint_gated:
-        return DequeueShape.entrypoint_gate
-    if budget_gated:
-        return DequeueShape.global_gate
-    return DequeueShape.no_gates
-
-
-@dataclasses.dataclass
-class DequeueSql:
-    """The dequeue CTEs: one method per shape, one method per CTE.
-
-    A CTE method returns the CTE under the name later bodies use for it. The
-    placeholders every shape needs are bound on construction; the entrypoint
-    limits and the worker budget are bound by the shape methods that use them.
+def worker_load(queue: str, batch: int, budget: str) -> str:
+    # headroom, not the total, is what stops a batch overshooting: the total
+    # only says whether a dequeue may start, never how much it may take.
+    return f"""
+        -- This worker's picked jobs, and how many more this batch may claim.
+        worker_load AS (
+            SELECT
+                COUNT(*) AS total,
+                GREATEST(LEAST({batch}, {budget} - COUNT(*)), 0) AS headroom
+            FROM {queue}
+            WHERE queue_manager_id = $2
+              AND entrypoint = ANY($1)
+        )
     """
 
-    qualified: QualifiedNames
-    batch_size: int
-    composer: TemplateComposer[DequeueArgs] = dataclasses.field(
-        init=False,
-        default_factory=TemplateComposer[DequeueArgs],
-    )
-    entrypoints: str = dataclasses.field(init=False)
-    queue_manager: str = dataclasses.field(init=False)
-    heartbeat: str = dataclasses.field(init=False)
 
-    def __post_init__(self) -> None:
-        self.entrypoints = self.composer.param(lambda args: args.entrypoints)
-        self.queue_manager = self.composer.param(lambda args: args.queue_manager_id)
-        self.heartbeat = self.composer.param(lambda args: args.heartbeat_timeout)
-
-    @property
-    def queue_table(self) -> str:
-        return self.qualified.queue_table
-
-    @property
-    def batch(self) -> str:
-        # A literal, not a bind: the generic plan PostgreSQL caches for a prepared
-        # statement cannot see a bound LIMIT and costs the whole backlog for it.
-        return str(self.batch_size)
-
-    def bind_limits(self) -> str:
-        return self.composer.param(lambda args: args.concurrency_limits)
-
-    def bind_budget(self) -> str:
-        return self.composer.param(lambda args: args.global_concurrency_limit)
-
-    def no_gates(self) -> list[Cte]:
-        return [
-            self.available(),
-            self.next_queued(budget=None),
-            self.next_stale(budget=None),
-            self.eligible(budget=None),
-            self.claimed(),
-            self.log_pick(),
-        ]
-
-    def global_gate(self) -> list[Cte]:
-        budget = self.bind_budget()
-        return [
-            self.available(),
-            self.worker_load(budget),
-            self.next_queued(budget),
-            self.next_stale(budget),
-            self.eligible(budget),
-            self.claimed(),
-            self.log_pick(),
-        ]
-
-    def entrypoint_gate(self) -> list[Cte]:
-        limits = self.bind_limits()
-        return [
-            self.params(limits),
-            self.picked(),
-            self.available_with_capacity(),
-            self.unlimited_claims(),
-            self.limited_claims(),
-            self.next_queued_from_claims(budget=None),
-            self.next_stale(budget=None),
-            self.eligible_with_slots(budget=None),
-            self.free_slots(),
-            self.slot_assignments(),
-            self.claimed_with_slots(),
-            self.log_pick(),
-        ]
-
-    def both_gates(self) -> list[Cte]:
-        limits = self.bind_limits()
-        budget = self.bind_budget()
-        return [
-            self.params(limits),
-            self.picked(),
-            self.available_with_capacity(),
-            self.worker_load(budget),
-            self.unlimited_claims(),
-            self.limited_claims(),
-            self.next_queued_from_claims(budget),
-            self.next_stale(budget),
-            self.eligible_with_slots(budget),
-            self.free_slots(),
-            self.slot_assignments(),
-            self.claimed_with_slots(),
-            self.log_pick(),
-        ]
-
-    @staticmethod
-    def under_budget(budget: str | None, keyword: Literal["WHERE", "AND"]) -> str:
-        """The worker-budget filter line; empty without a budget, so the line drops."""
-        if budget is None:
-            return ""
-        return f"{keyword} (SELECT total FROM worker_load) < {budget}"
-
-    def eligible_limit(self, budget: str | None) -> str:
-        if budget is None:
-            return self.batch
-        return "(SELECT headroom FROM worker_load)"
-
-    def params(self, limits: str) -> Cte:
-        """Columns: entrypoint, concurrency_limit."""
-        # The limit comes from the dequeuing worker's own registration, so the
-        # fleet has to agree on it. Workers declaring different limits for one
-        # entrypoint is unsupported; the highest one wins.
-        return Cte(
-            "params",
-            f"""
-                SELECT
-                    UNNEST({self.entrypoints}::text[]) AS entrypoint,
-                    UNNEST({limits}::bigint[]) AS concurrency_limit
-            """,
-            comment="Unpack per-entrypoint parameters; concurrency_limit 0 means unlimited.",
+def next_stale(queue: str, batch: int, budget: str) -> str:
+    # No entrypoint gate: a stale re-pick moves a row already counted in picked, and
+    # gating it would deadlock recovery once leaked rows fill every seat.
+    under_budget = f"AND (SELECT total FROM worker_load) < {budget}" if budget else ""
+    return f"""
+        -- Stale picked jobs whose heartbeat timed out.
+        next_stale AS (
+            SELECT stale.id, stale.priority, stale.entrypoint
+            FROM {queue} stale
+            WHERE stale.status = 'picked'
+              AND stale.entrypoint = ANY($1)
+              AND stale.heartbeat < NOW() - $3::interval
+              AND {due("stale")}
+              {under_budget}
+            ORDER BY stale.priority DESC, stale.id ASC
+            FOR UPDATE SKIP LOCKED
+            LIMIT {batch}
         )
+    """
 
-    def picked(self) -> Cte:
-        """Columns: entrypoint, total."""
-        return Cte(
-            "picked",
-            f"""
-                SELECT entrypoint, COUNT(*) AS total
-                FROM {self.queue_table}
-                WHERE queue_manager_id IS NOT NULL
-                  AND entrypoint = ANY({self.entrypoints})
-                GROUP BY entrypoint
-            """,
-            comment="Per-entrypoint count of picked jobs (global, all workers).",
+
+def log_pick(log: str) -> str:
+    return f"""
+        -- Record the pick in the log table.
+        log_pick AS (
+            INSERT INTO {log} (job_id, status, entrypoint, priority)
+            SELECT id, status, entrypoint, priority FROM claimed
         )
+    """
 
-    def available(self) -> Cte:
-        """Columns: entrypoint."""
-        return Cte(
-            "available",
-            f"SELECT UNNEST({self.entrypoints}::text[]) AS entrypoint",
-            comment="No entrypoint carries a concurrency limit; all are available.",
+
+def dequeue_sql(names: QualifiedNames, batch: int, *, budget: bool) -> str:
+    """Dequeue text for a worker whose entrypoints carry no concurrency limit.
+
+    $1 entrypoints, $2 worker, $3 heartbeat timeout, $4 worker budget (with *budget*).
+    The batch is a literal: the generic plan PostgreSQL caches cannot see a bound LIMIT
+    and costs the whole backlog for it.
+    """
+    queue = names.queue_table
+    cap = "$4" if budget else ""
+    under_budget = f"WHERE (SELECT total FROM worker_load) < {cap}" if budget else ""
+    take = "(SELECT headroom FROM worker_load)" if budget else str(batch)
+    return statement(
+        """
+        -- No entrypoint carries a concurrency limit; all are available.
+        available AS (
+            SELECT UNNEST($1::text[]) AS entrypoint
         )
-
-    def available_with_capacity(self) -> Cte:
-        """Columns: entrypoint, remaining (NULL when unlimited). Reads params, picked."""
-        # Applying the gate here rather than per row keeps a saturated entrypoint
-        # from scanning its queued backlog at all. remaining is NULL for unlimited
-        # entrypoints; otherwise it caps how many rows one dequeue may pick, so a
-        # single statement cannot exceed the entrypoint's concurrency_limit.
-        return Cte(
-            "available",
-            """
-                SELECT
-                    params.entrypoint,
-                    CASE
-                        WHEN params.concurrency_limit <= 0 THEN NULL
-                        ELSE params.concurrency_limit - COALESCE(picked.total, 0)
-                    END AS remaining
-                FROM params
-                LEFT JOIN picked ON picked.entrypoint = params.entrypoint
-                WHERE params.concurrency_limit <= 0
-                   OR COALESCE(picked.total, 0) < params.concurrency_limit
-            """,
-            comment="Entrypoints with free capacity; remaining caps a single dequeue.",
-        )
-
-    def worker_load(self, budget: str) -> Cte:
-        """Columns: total, headroom."""
-        # headroom, not the total, is what stops a batch overshooting: the total
-        # only says whether a dequeue may start, never how much it may take.
-        return Cte(
-            "worker_load",
-            f"""
-                SELECT
-                    COUNT(*) AS total,
-                    GREATEST(LEAST({self.batch}, {budget} - COUNT(*)), 0) AS headroom
-                FROM {self.queue_table}
-                WHERE queue_manager_id = {self.queue_manager}
-                  AND entrypoint = ANY({self.entrypoints})
-            """,
-            comment="This worker's picked jobs, and how many more this batch may claim.",
-        )
-
-    def unlimited_claims(self) -> Cte:
-        """Columns: id, priority, entrypoint. Reads available_with_capacity."""
-        return Cte(
-            "unlimited_claims",
-            f"""
-                SELECT job.id, job.priority, available.entrypoint
-                FROM available
-                CROSS JOIN LATERAL (
-                    SELECT candidate.id, candidate.priority
-                    FROM {self.queue_table} candidate
-                    WHERE candidate.entrypoint = available.entrypoint
-                      AND candidate.status = 'queued'
-                      AND {due("candidate")}
-                    ORDER BY candidate.priority DESC, candidate.id ASC
-                    LIMIT {self.batch}
-                    FOR UPDATE SKIP LOCKED
-                ) job
-                WHERE available.remaining IS NULL
-            """,
-            comment="Claims for entrypoints without a limit; lock straight down the backlog.",
-        )
-
-    def limited_claims(self) -> Cte:
-        """Columns: id, priority, entrypoint. Reads available_with_capacity."""
-        # Windowing before the lock keeps the lock node out from under a LIMIT,
-        # where SKIP LOCKED slides down the backlog and past the cap (#761).
-        # The planner cannot evaluate the LEAST cap and costs a share of the whole
-        # backlog for it; the constant LIMIT beneath bounds the estimate by the batch.
-        return Cte(
-            "limited_claims",
-            f"""
-                SELECT job.id, job.priority, available.entrypoint
-                FROM available
-                CROSS JOIN LATERAL (
-                    SELECT locked.id, locked.priority
-                    FROM (
-                        SELECT batched.id
-                        FROM (
-                            SELECT candidate.id, candidate.priority
-                            FROM {self.queue_table} candidate
-                            WHERE candidate.entrypoint = available.entrypoint
-                              AND candidate.status = 'queued'
-                              AND {due("candidate")}
-                            ORDER BY candidate.priority DESC, candidate.id ASC
-                            LIMIT {self.batch}
-                        ) batched
-                        ORDER BY batched.priority DESC, batched.id ASC
-                        LIMIT LEAST({self.batch}, available.remaining)
-                    ) capped
-                    CROSS JOIN LATERAL (
-                        SELECT target.id, target.priority
-                        FROM {self.queue_table} target
-                        WHERE target.id = capped.id
-                          AND target.status = 'queued'
-                          AND {due("target")}
-                        FOR UPDATE OF target SKIP LOCKED
-                    ) locked
-                    ORDER BY locked.priority DESC, locked.id ASC
-                    LIMIT LEAST({self.batch}, available.remaining)
-                ) job
-                WHERE available.remaining IS NOT NULL
-            """,
-            comment="Claims for limited entrypoints; the window is fixed before the lock.",
-        )
-
-    def next_queued(self, budget: str | None) -> Cte:
-        """Columns: id, priority. Reads available."""
-        return Cte(
-            "next_queued",
-            f"""
-                SELECT job.id, job.priority
-                FROM available
-                CROSS JOIN LATERAL (
-                    SELECT candidate.id, candidate.priority
-                    FROM {self.queue_table} candidate
-                    WHERE candidate.entrypoint = available.entrypoint
-                      AND candidate.status = 'queued'
-                      AND {due("candidate")}
-                    ORDER BY candidate.priority DESC, candidate.id ASC
-                    LIMIT {self.batch}
-                    FOR UPDATE SKIP LOCKED
-                ) job
-                {self.under_budget(budget, "WHERE")}
-                ORDER BY job.priority DESC, job.id ASC
-                LIMIT {self.batch}
-            """,
-            comment="New queued jobs; LATERAL hits the (entrypoint, priority, id) index.",
-        )
-
-    def next_queued_from_claims(self, budget: str | None) -> Cte:
-        """Columns: id, priority, entrypoint. Reads unlimited_claims, limited_claims."""
-        return Cte(
-            "next_queued",
-            f"""
-                SELECT job.id, job.priority, job.entrypoint
-                FROM (
-                    SELECT id, priority, entrypoint FROM unlimited_claims
-                    UNION ALL
-                    SELECT id, priority, entrypoint FROM limited_claims
-                ) job
-                {self.under_budget(budget, "WHERE")}
-                ORDER BY job.priority DESC, job.id ASC
-                LIMIT {self.batch}
-            """,
-            comment="Both claim sets merged into one priority order.",
-        )
-
-    def next_stale(self, budget: str | None) -> Cte:
-        """Columns: id, priority, entrypoint."""
-        # The entrypoint concurrency gate is intentionally omitted here: re-picking a
-        # stale job only transfers ownership of a row already counted in `picked`, so
-        # net live execution is unchanged. Applying the gate would deadlock recovery
-        # once leaked rows fill the slot.
-        return Cte(
-            "next_stale",
-            f"""
-                SELECT stale.id, stale.priority, stale.entrypoint
-                FROM {self.queue_table} stale
-                WHERE stale.status = 'picked'
-                  AND stale.entrypoint = ANY({self.entrypoints})
-                  AND stale.heartbeat < NOW() - {self.heartbeat}::interval
-                  AND {due("stale")}
-                  {self.under_budget(budget, "AND")}
-                ORDER BY stale.priority DESC, stale.id ASC
+        """,
+        worker_load(queue, batch, cap) if budget else "",
+        f"""
+        -- New queued jobs; LATERAL hits the (entrypoint, priority, id) index.
+        next_queued AS (
+            SELECT job.id, job.priority
+            FROM available
+            CROSS JOIN LATERAL (
+                SELECT candidate.id, candidate.priority
+                FROM {queue} candidate
+                WHERE candidate.entrypoint = available.entrypoint
+                  AND candidate.status = 'queued'
+                  AND {due("candidate")}
+                ORDER BY candidate.priority DESC, candidate.id ASC
+                LIMIT {batch}
                 FOR UPDATE SKIP LOCKED
-                LIMIT {self.batch}
-            """,
-            comment="Stale picked jobs whose heartbeat timed out.",
+            ) job
+            {under_budget}
+            ORDER BY job.priority DESC, job.id ASC
+            LIMIT {batch}
         )
-
-    def eligible(self, budget: str | None) -> Cte:
-        """Columns: id. Reads next_queued, next_stale."""
-        return Cte(
-            "eligible",
-            f"""
-                SELECT id FROM (
-                    SELECT id, priority FROM next_queued
-                    UNION ALL
-                    SELECT id, priority FROM next_stale
-                ) combined
-                ORDER BY priority DESC, id ASC
-                LIMIT {self.eligible_limit(budget)}
-            """,
-            comment="Merge both sets into one priority order so stale competes with fresh.",
+        """,
+        next_stale(queue, batch, cap),
+        f"""
+        -- Merge both sets into one priority order so stale competes with fresh.
+        eligible AS (
+            SELECT id FROM (
+                SELECT id, priority FROM next_queued
+                UNION ALL
+                SELECT id, priority FROM next_stale
+            ) combined
+            ORDER BY priority DESC, id ASC
+            LIMIT {take}
         )
-
-    def eligible_with_slots(self, budget: str | None) -> Cte:
-        """Columns: id, priority, entrypoint, fresh. Reads next_queued, next_stale."""
-        # A stale re-pick keeps the slot it already holds; only fresh claims need one.
-        return Cte(
-            "eligible",
-            f"""
-                SELECT id, priority, entrypoint, fresh FROM (
-                    SELECT id, priority, entrypoint, TRUE AS fresh FROM next_queued
-                    UNION ALL
-                    SELECT id, priority, entrypoint, FALSE AS fresh FROM next_stale
-                ) combined
-                ORDER BY priority DESC, id ASC
-                LIMIT {self.eligible_limit(budget)}
-            """,
-            comment="Merge both sets into one priority order so stale competes with fresh.",
-        )
-
-    def free_slots(self) -> Cte:
-        """Columns: entrypoint, slot, slot_rank. Reads available_with_capacity, params."""
-        # The partial unique index on (entrypoint, slot) enforces the limit across
-        # snapshots: a uniqueness check sees uncommitted tuples, so the loser of a
-        # slot race fails with 23505 and retries rather than overshooting (#761).
-        # Generating held+batch seats finds the lowest free ones a dequeue can use:
-        # at most `held` seats inside that range are taken.
-        return Cte(
-            "free_slots",
-            f"""
-                SELECT
-                    available.entrypoint,
-                    slots.slot,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY available.entrypoint ORDER BY slots.slot
-                    ) AS slot_rank
-                FROM available
-                JOIN params ON params.entrypoint = available.entrypoint
-                CROSS JOIN LATERAL GENERATE_SERIES(
-                    0,
-                    params.concurrency_limit - available.remaining
-                        + LEAST({self.batch}, available.remaining) - 1
-                ) AS slots(slot)
-                WHERE available.remaining IS NOT NULL
-                  AND NOT EXISTS (
-                      SELECT FROM {self.queue_table} holder
-                      WHERE holder.entrypoint = available.entrypoint
-                        AND holder.status = 'picked'
-                        AND holder.slot = slots.slot
-                  )
-            """,
-            comment="Free capacity slots, ranked; only as many seats as one dequeue uses.",
-        )
-
-    def slot_assignments(self) -> Cte:
-        """Columns: id, slot. Reads eligible_with_slots, free_slots."""
-        return Cte(
-            "slot_assignments",
-            """
-                SELECT ranked.id, free_slots.slot
-                FROM (
-                    SELECT
-                        id,
-                        entrypoint,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY entrypoint ORDER BY priority DESC, id ASC
-                        ) AS slot_rank
-                    FROM eligible
-                    WHERE fresh
-                ) ranked
-                JOIN free_slots
-                    ON free_slots.entrypoint = ranked.entrypoint
-                    AND free_slots.slot_rank = ranked.slot_rank
-            """,
-            comment="Pair each fresh claim with a free slot by rank; unpaired ones drop.",
-        )
-
-    def claimed(self) -> Cte:
-        """Columns: every job column. Reads eligible."""
+        """,
         # A row keeps its slot through retry, hold and requeue. Clear it here, or two
         # picked rows can share a slot and break the unique picked-slot index.
-        return Cte(
-            "claimed",
-            f"""
-                UPDATE {self.queue_table}
-                SET status = 'picked',
-                    updated   = NOW(),
-                    heartbeat = NOW(),
-                    queue_manager_id = {self.queue_manager},
-                    slot = NULL
-                WHERE id IN (SELECT id FROM eligible)
-                RETURNING *
-            """,
-            comment="Claim every eligible job in one atomic UPDATE.",
+        f"""
+        -- Claim every eligible job in one atomic UPDATE.
+        claimed AS (
+            UPDATE {queue}
+            SET status = 'picked',
+                updated   = NOW(),
+                heartbeat = NOW(),
+                queue_manager_id = $2,
+                slot = NULL
+            WHERE id IN (SELECT id FROM eligible)
+            RETURNING *
         )
+        """,
+        log_pick(names.queue_table_log),
+    )
 
-    def claimed_with_slots(self) -> Cte:
-        """Columns: every job column. Reads eligible_with_slots, slot_assignments, params."""
-        return Cte(
-            "claimed",
-            f"""
-                UPDATE {self.queue_table} job
-                SET status = 'picked',
-                    updated   = NOW(),
-                    heartbeat = NOW(),
-                    queue_manager_id = {self.queue_manager},
-                    slot = CASE WHEN eligible.fresh THEN slot_assignments.slot ELSE job.slot END
+
+def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> str:
+    """Dequeue text for a worker with at least one limited entrypoint.
+
+    $1 entrypoints, $2 worker, $3 heartbeat timeout, $4 limits parallel to $1
+    (0 = unlimited), $5 worker budget (with *budget*).
+
+    A limited entrypoint has numbered seats; a picked job holds one in ``slot``.
+    The partial unique index on (entrypoint, slot) sees uncommitted rows, so the
+    loser of a seat race fails with 23505 instead of overshooting (#761).
+    """
+    queue = names.queue_table
+    cap = "$5" if budget else ""
+    under_budget = f"WHERE (SELECT total FROM worker_load) < {cap}" if budget else ""
+    take = "(SELECT headroom FROM worker_load)" if budget else str(batch)
+    return statement(
+        # The limit comes from the dequeuing worker's own registration, so the fleet must
+        # agree on it. Different limits for one entrypoint are unsupported; the highest wins.
+        """
+        -- Unpack per-entrypoint parameters; concurrency_limit 0 means unlimited.
+        params AS (
+            SELECT
+                UNNEST($1::text[]) AS entrypoint,
+                UNNEST($4::bigint[]) AS concurrency_limit
+        )
+        """,
+        f"""
+        -- Per-entrypoint count of picked jobs (global, all workers).
+        picked AS (
+            SELECT entrypoint, COUNT(*) AS total
+            FROM {queue}
+            WHERE queue_manager_id IS NOT NULL
+              AND entrypoint = ANY($1)
+            GROUP BY entrypoint
+        )
+        """,
+        # Gating here, not per row, keeps a saturated entrypoint from scanning its backlog.
+        # remaining (NULL = unlimited) caps one dequeue, so it cannot pass the limit.
+        """
+        -- Entrypoints with free capacity; remaining caps a single dequeue.
+        available AS (
+            SELECT
+                params.entrypoint,
+                CASE
+                    WHEN params.concurrency_limit <= 0 THEN NULL
+                    ELSE params.concurrency_limit - COALESCE(picked.total, 0)
+                END AS remaining
+            FROM params
+            LEFT JOIN picked ON picked.entrypoint = params.entrypoint
+            WHERE params.concurrency_limit <= 0
+               OR COALESCE(picked.total, 0) < params.concurrency_limit
+        )
+        """,
+        worker_load(queue, batch, cap) if budget else "",
+        f"""
+        -- Claims for entrypoints without a limit; lock straight down the backlog.
+        unlimited_claims AS (
+            SELECT job.id, job.priority, available.entrypoint
+            FROM available
+            CROSS JOIN LATERAL (
+                SELECT candidate.id, candidate.priority
+                FROM {queue} candidate
+                WHERE candidate.entrypoint = available.entrypoint
+                  AND candidate.status = 'queued'
+                  AND {due("candidate")}
+                ORDER BY candidate.priority DESC, candidate.id ASC
+                LIMIT {batch}
+                FOR UPDATE SKIP LOCKED
+            ) job
+            WHERE available.remaining IS NULL
+        )
+        """,
+        # Windowing before the lock keeps SKIP LOCKED from sliding past the cap (#761). The
+        # planner cannot evaluate the LEAST cap; the constant LIMIT bounds its estimate.
+        f"""
+        -- Claims for limited entrypoints; the window is fixed before the lock.
+        limited_claims AS (
+            SELECT job.id, job.priority, available.entrypoint
+            FROM available
+            CROSS JOIN LATERAL (
+                SELECT locked.id, locked.priority
+                FROM (
+                    SELECT batched.id
+                    FROM (
+                        SELECT candidate.id, candidate.priority
+                        FROM {queue} candidate
+                        WHERE candidate.entrypoint = available.entrypoint
+                          AND candidate.status = 'queued'
+                          AND {due("candidate")}
+                        ORDER BY candidate.priority DESC, candidate.id ASC
+                        LIMIT {batch}
+                    ) batched
+                    ORDER BY batched.priority DESC, batched.id ASC
+                    LIMIT LEAST({batch}, available.remaining)
+                ) capped
+                CROSS JOIN LATERAL (
+                    SELECT target.id, target.priority
+                    FROM {queue} target
+                    WHERE target.id = capped.id
+                      AND target.status = 'queued'
+                      AND {due("target")}
+                    FOR UPDATE OF target SKIP LOCKED
+                ) locked
+                ORDER BY locked.priority DESC, locked.id ASC
+                LIMIT LEAST({batch}, available.remaining)
+            ) job
+            WHERE available.remaining IS NOT NULL
+        )
+        """,
+        f"""
+        -- Both claim sets merged into one priority order.
+        next_queued AS (
+            SELECT job.id, job.priority, job.entrypoint
+            FROM (
+                SELECT id, priority, entrypoint FROM unlimited_claims
+                UNION ALL
+                SELECT id, priority, entrypoint FROM limited_claims
+            ) job
+            {under_budget}
+            ORDER BY job.priority DESC, job.id ASC
+            LIMIT {batch}
+        )
+        """,
+        next_stale(queue, batch, cap),
+        # A stale re-pick keeps the slot it already holds; only fresh claims need one.
+        f"""
+        -- Merge both sets into one priority order so stale competes with fresh.
+        eligible AS (
+            SELECT id, priority, entrypoint, fresh FROM (
+                SELECT id, priority, entrypoint, TRUE AS fresh FROM next_queued
+                UNION ALL
+                SELECT id, priority, entrypoint, FALSE AS fresh FROM next_stale
+            ) combined
+            ORDER BY priority DESC, id ASC
+            LIMIT {take}
+        )
+        """,
+        # held + batch seats always contain enough free ones for one dequeue: at most held
+        # of them are taken.
+        f"""
+        -- Free capacity slots, ranked; only as many seats as one dequeue uses.
+        free_slots AS (
+            SELECT
+                available.entrypoint,
+                slots.slot,
+                ROW_NUMBER() OVER (
+                    PARTITION BY available.entrypoint ORDER BY slots.slot
+                ) AS slot_rank
+            FROM available
+            JOIN params ON params.entrypoint = available.entrypoint
+            CROSS JOIN LATERAL GENERATE_SERIES(
+                0,
+                params.concurrency_limit - available.remaining
+                    + LEAST({batch}, available.remaining) - 1
+            ) AS slots(slot)
+            WHERE available.remaining IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT FROM {queue} holder
+                  WHERE holder.entrypoint = available.entrypoint
+                    AND holder.status = 'picked'
+                    AND holder.slot = slots.slot
+              )
+        )
+        """,
+        """
+        -- Pair each fresh claim with a free slot by rank; unpaired ones drop.
+        slot_assignments AS (
+            SELECT ranked.id, free_slots.slot
+            FROM (
+                SELECT
+                    id,
+                    entrypoint,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY entrypoint ORDER BY priority DESC, id ASC
+                    ) AS slot_rank
                 FROM eligible
-                LEFT JOIN slot_assignments ON slot_assignments.id = eligible.id
-                LEFT JOIN params ON params.entrypoint = eligible.entrypoint
-                WHERE job.id = eligible.id
-                  AND (NOT eligible.fresh
-                       OR params.concurrency_limit <= 0
-                       OR slot_assignments.slot IS NOT NULL)
-                RETURNING job.*
-            """,
-            comment="Claim every eligible job in one atomic UPDATE.",
+                WHERE fresh
+            ) ranked
+            JOIN free_slots
+                ON free_slots.entrypoint = ranked.entrypoint
+                AND free_slots.slot_rank = ranked.slot_rank
         )
-
-    def log_pick(self) -> Cte:
-        """Reads claimed."""
-        return Cte(
-            "log_pick",
-            f"""
-                INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority)
-                SELECT id, status, entrypoint, priority FROM claimed
-            """,
-            comment="Record the pick in the log table.",
+        """,
+        f"""
+        -- Claim every eligible job in one atomic UPDATE.
+        claimed AS (
+            UPDATE {queue} job
+            SET status = 'picked',
+                updated   = NOW(),
+                heartbeat = NOW(),
+                queue_manager_id = $2,
+                slot = CASE WHEN eligible.fresh THEN slot_assignments.slot ELSE job.slot END
+            FROM eligible
+            LEFT JOIN slot_assignments ON slot_assignments.id = eligible.id
+            LEFT JOIN params ON params.entrypoint = eligible.entrypoint
+            WHERE job.id = eligible.id
+              AND (NOT eligible.fresh
+                   OR params.concurrency_limit <= 0
+                   OR slot_assignments.slot IS NOT NULL)
+            RETURNING job.*
         )
-
-
-def render_dequeue(qualified: QualifiedNames, key: DequeueCacheKey) -> QueryTemplate[DequeueArgs]:
-    sql = DequeueSql(qualified, key.batch_size)
-    shape = key.shape
-    if shape is DequeueShape.no_gates:
-        ctes = sql.no_gates()
-    elif shape is DequeueShape.entrypoint_gate:
-        ctes = sql.entrypoint_gate()
-    elif shape is DequeueShape.global_gate:
-        ctes = sql.global_gate()
-    elif shape is DequeueShape.both_gates:
-        ctes = sql.both_gates()
-    else:
-        assert_never(shape)
-    return sql.composer.render(ctes, "SELECT * FROM claimed ORDER BY priority DESC, id ASC;")
+        """,
+        log_pick(names.queue_table_log),
+    )

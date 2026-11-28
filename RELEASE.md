@@ -12,6 +12,19 @@
 
 ---
 
+## v2.3.0
+
+### Changed
+
+- Internal: the dequeue text is rendered by `dequeue_sql` and
+  `dequeue_limited_sql`. `DequeueSql`, `DequeueShape`, `DequeueArgs`,
+  `DequeueCacheKey`, `render_dequeue`, `dequeue_shape`,
+  `composer.QueryTemplate` and `composer.TemplateComposer` are removed.
+  `QueryQueueBuilder.dequeue_templates` is now `dequeue_texts`. SQL and
+  arguments are unchanged.
+
+---
+
 ## v2.2.1
 
 ### Fixed
