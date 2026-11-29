@@ -136,7 +136,7 @@ ignore = [
     "PLR0913",  # public constructors take many keyword options
     "PLR2004",  # literal expectations in tests; follow-up for pgqueuer/
     "ARG002",  # unused args in Protocol/port implementations
-    "S608",  # SQL built from validated identifiers (qb.py); values are bind params
+    "S608",  # SQL built from validated identifiers (qb.py, queries.py); values are bind params
     "TC006",  # quoted cast types only help with TYPE_CHECKING imports; TC001-TC003 are ignored
 ]
 

@@ -664,7 +664,14 @@ class Queries:
         schedules: dict[models.CronExpressionEntrypoint, timedelta],
     ) -> None:
         await self.driver.execute(
-            self.qbs.build_insert_schedule_query(),
+            f"""WITH params AS (
+            SELECT UNNEST($1::text[])       AS expression,
+                   UNNEST($2::text[])       AS entrypoint,
+                   UNNEST($3::interval[])   AS delay
+            )
+            INSERT INTO {self.settings.qualified.schedules_table} (expression, next_run, entrypoint)
+            SELECT expression, NOW() + delay, entrypoint FROM params
+            ON CONFLICT (entrypoint, expression) DO NOTHING""",
             [k.expression for k in schedules],
             [k.entrypoint for k in schedules],
             list(schedules.values()),
@@ -686,13 +693,13 @@ class Queries:
 
     async def set_schedule_queued(self, ids: set[types.ScheduleId]) -> None:
         await self.driver.execute(
-            self.qbs.build_set_schedule_queued_query(),
+            f"""UPDATE {self.settings.qualified.schedules_table} SET status = 'queued', last_run = NOW(), updated = NOW() WHERE id = ANY($1);""",  # noqa: E501 - one-line SQL; splitting it changes the sent text
             list(ids),
         )
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None:
         await self.driver.execute(
-            self.qbs.build_update_schedule_heartbeat(),
+            f"""UPDATE {self.settings.qualified.schedules_table} SET heartbeat = NOW(), updated = NOW() WHERE id = ANY($1);""",  # noqa: E501 - one-line SQL; splitting it changes the sent text
             list(ids),
         )
 
@@ -700,7 +707,7 @@ class Queries:
         return [
             models.Schedule.model_validate(row)
             for row in await self.driver.fetch(
-                self.qbs.build_peek_schedule_query(),
+                f"""SELECT * FROM {self.settings.qualified.schedules_table} ORDER BY last_run ASC""",  # noqa: E501 - one-line SQL; splitting it changes the sent text
             )
         ]
 
@@ -717,8 +724,23 @@ class Queries:
         deleted even when its pair is listed.
         """
         spared = keep or set()
+        # An empty keep deletes every row of the entrypoint.
         await self.driver.execute(
-            self.qbs.build_delete_schedule_query(),
+            f"""WITH keep AS (
+                SELECT UNNEST($3::text[]) AS entrypoint,
+                       UNNEST($4::text[]) AS expression
+            )
+            DELETE FROM {self.settings.qualified.schedules_table}
+            WHERE id = ANY($1)
+                OR (
+                    entrypoint = ANY($2)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM keep
+                        WHERE keep.entrypoint = {self.settings.qualified.schedules_table}.entrypoint
+                        AND keep.expression = {self.settings.qualified.schedules_table}.expression
+                    )
+                )
+            """,
             list(ids),
             list(entrypoints),
             [key.entrypoint for key in spared],
@@ -727,7 +749,7 @@ class Queries:
 
     async def clear_schedule(self) -> None:
         await self.driver.execute(
-            self.qbs.build_truncate_schedule_query(),
+            f"""TRUNCATE {self.settings.qualified.schedules_table}""",
         )
 
     async def queue_log(self) -> list[models.Log]:

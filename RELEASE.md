@@ -42,6 +42,12 @@
 - Internal: `has_logfire()`, `has_otel()` and `has_sentry()` replace the `HAS_LOGFIRE`,
   `HAS_OTEL` and `HAS_SENTRY` flags. `set_tracing_class()` and `TRACER` stay until the next
   major release.
+- Internal: six schedule statements are written in the `Queries` methods that
+  send them. Their builders, reachable via `Queries.qbs`, are removed:
+  `QuerySchedulerBuilder.build_insert_schedule_query`,
+  `build_set_schedule_queued_query`, `build_update_schedule_heartbeat`,
+  `build_peek_schedule_query`, `build_delete_schedule_query` and
+  `build_truncate_schedule_query`. SQL and arguments are unchanged.
 
 ---
 

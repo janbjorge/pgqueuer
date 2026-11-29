@@ -754,16 +754,6 @@ class QuerySchedulerBuilder:
     def qualified(self) -> QualifiedNames:
         return self.settings.qualified
 
-    def build_insert_schedule_query(self) -> str:
-        return f"""WITH params AS (
-        SELECT UNNEST($1::text[])       AS expression,
-               UNNEST($2::text[])       AS entrypoint,
-               UNNEST($3::interval[])   AS delay
-        )
-        INSERT INTO {self.qualified.schedules_table} (expression, next_run, entrypoint)
-        SELECT expression, NOW() + delay, entrypoint FROM params
-        ON CONFLICT (entrypoint, expression) DO NOTHING"""
-
     def build_fetch_schedule_query(self) -> str:
         return f"""WITH params AS (
         SELECT UNNEST($1::text[])       AS expression,
@@ -795,33 +785,3 @@ class QuerySchedulerBuilder:
             )
     WHERE (entrypoint, expression) IN (SELECT entrypoint, expression FROM picked_jobs)
     RETURNING *;"""
-
-    def build_set_schedule_queued_query(self) -> str:
-        return f"""UPDATE {self.qualified.schedules_table} SET status = 'queued', last_run = NOW(), updated = NOW() WHERE id = ANY($1);"""  # noqa: E501
-
-    def build_update_schedule_heartbeat(self) -> str:
-        return f"""UPDATE {self.qualified.schedules_table} SET heartbeat = NOW(), updated = NOW() WHERE id = ANY($1);"""  # noqa: E501
-
-    def build_peek_schedule_query(self) -> str:
-        return f"""SELECT * FROM {self.qualified.schedules_table} ORDER BY last_run ASC"""
-
-    def build_delete_schedule_query(self) -> str:
-        # An empty keep deletes every row of the entrypoint. A listed pair is spared.
-        return f"""WITH keep AS (
-            SELECT UNNEST($3::text[]) AS entrypoint,
-                   UNNEST($4::text[]) AS expression
-        )
-        DELETE FROM {self.qualified.schedules_table}
-        WHERE id = ANY($1)
-            OR (
-                entrypoint = ANY($2)
-                AND NOT EXISTS (
-                    SELECT 1 FROM keep
-                    WHERE keep.entrypoint = {self.qualified.schedules_table}.entrypoint
-                    AND keep.expression = {self.qualified.schedules_table}.expression
-                )
-            )
-        """
-
-    def build_truncate_schedule_query(self) -> str:
-        return f"""TRUNCATE {self.qualified.schedules_table}"""
