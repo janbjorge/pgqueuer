@@ -27,6 +27,9 @@
 - Internal: module constants in the in-memory adapter, persistence and schema code become
   functions or the `SqlState` enum: `timestamptz()`, `unique_count_key()`,
   `identifier_pattern()` and `SqlState`. The SQL and DDL do not change.
+- Internal: the web dashboard and `pgqueuer.core.insights` drop their module constants. Use
+  `user_env()`, `password_env()`, `page_size()` and `default_stale_threshold()`. Routes and
+  responses do not change.
 
 ---
 

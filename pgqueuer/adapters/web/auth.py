@@ -12,14 +12,19 @@ except ImportError as e:
         "fastapi is required for this module. Install with: pip install pgqueuer[web]"
     ) from e
 
-USER_ENV = "PGQUEUER_WEB_USER"
-PASSWORD_ENV = "PGQUEUER_WEB_PASSWORD"  # noqa: S105 - env var name, not a password
+
+def user_env() -> str:
+    return "PGQUEUER_WEB_USER"
+
+
+def password_env() -> str:
+    return "PGQUEUER_WEB_PASSWORD"
 
 
 def create_basic_auth_dependency() -> Callable[[HTTPBasicCredentials], None] | None:
     """HTTP Basic auth dependency from env vars, or None when auth is not configured."""
-    user = os.environ.get(USER_ENV)
-    password = os.environ.get(PASSWORD_ENV)
+    user = os.environ.get(user_env())
+    password = os.environ.get(password_env())
     if not user or not password:
         return None
 

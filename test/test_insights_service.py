@@ -8,9 +8,6 @@ import pytest
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.adapters.inmemory.logs import percentile_cont
 from pgqueuer.core.insights import (
-    DEFAULT_BUCKET,
-    DEFAULT_WINDOW,
-    MAX_WINDOW,
     InsightsService,
     QueueManagementService,
     check_bucket,
@@ -53,7 +50,7 @@ class TestPercentileCont:
 
 class TestCheckBucket:
     def test_none_is_one_minute(self) -> None:
-        assert check_bucket(None) == DEFAULT_BUCKET == timedelta(minutes=1)
+        assert check_bucket(None) == timedelta(minutes=1)
 
     @pytest.mark.parametrize(
         "bucket",
@@ -96,10 +93,10 @@ class TestCheckBucket:
 
 class TestClampWindow:
     def test_none_is_default(self) -> None:
-        assert clamp_window(None) == DEFAULT_WINDOW
+        assert clamp_window(None) == timedelta(hours=1)
 
     def test_capped_at_max(self) -> None:
-        assert clamp_window(timedelta(days=30)) == MAX_WINDOW
+        assert clamp_window(timedelta(days=30)) == timedelta(hours=24)
 
     def test_floor_is_one_second(self) -> None:
         assert clamp_window(timedelta(0)) == timedelta(seconds=1)

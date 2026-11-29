@@ -26,32 +26,37 @@ from pgqueuer.adapters.web.deps import get_broadcaster, get_insights, get_manage
 from pgqueuer.adapters.web.payload import render_payload
 from pgqueuer.adapters.web.sse import Broadcaster
 from pgqueuer.core.insights import (
-    DEFAULT_STALE_THRESHOLD,
     InsightsService,
     QueueManagementService,
+    default_stale_threshold,
 )
 from pgqueuer.domain import models, types
 
-WEB_DIR = Path(__file__).parent
-STATIC_DIR = WEB_DIR / "static"
-TEMPLATES_DIR = WEB_DIR / "templates"
 
-STATIC_FILES = {
-    "htmx.min.js": "application/javascript",
-    "idiomorph-ext.min.js": "application/javascript",
-    "sse.js": "application/javascript",
-    "style.css": "text/css",
-}
+def static_media_type(filename: str) -> str | None:
+    match filename:
+        case "htmx.min.js" | "idiomorph-ext.min.js" | "sse.js":
+            return "application/javascript"
+        case "style.css":
+            return "text/css"
+        case _:
+            return None
 
-WINDOWS = {
-    "1h": timedelta(hours=1),
-    "6h": timedelta(hours=6),
-    "24h": timedelta(hours=24),
-}
 
-ACTIVE_STATUSES: tuple[types.JOB_STATUS, ...] = ("queued", "picked")
+def windows() -> dict[str, timedelta]:
+    return {
+        "1h": timedelta(hours=1),
+        "6h": timedelta(hours=6),
+        "24h": timedelta(hours=24),
+    }
 
-PAGE_SIZE = 50
+
+def active_statuses() -> tuple[types.JOB_STATUS, ...]:
+    return ("queued", "picked")
+
+
+def page_size() -> int:
+    return 50
 
 
 def fmt_age(seconds: float | None) -> str:
@@ -203,7 +208,7 @@ def sparkline_svg(values: Sequence[int], width: int = 120, height: int = 24) -> 
 
 
 def create_templates() -> Jinja2Templates:
-    templates = Jinja2Templates(directory=TEMPLATES_DIR)
+    templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
     templates.env.filters["age"] = fmt_age
     templates.env.filters["duration"] = fmt_duration
     templates.env.filters["dt"] = fmt_dt
@@ -225,12 +230,12 @@ def verify_same_origin(request: Request) -> None:
 
 
 def parse_window(name: str) -> timedelta:
-    return WINDOWS.get(name, WINDOWS["1h"])
+    return windows().get(name, timedelta(hours=1))
 
 
 def parse_statuses(status: str) -> list[types.JOB_STATUS]:
     """Held-failed jobs are owned by the failures page; the browser only shows active rows."""
-    return [s for s in ACTIVE_STATUSES if s == status] or list(ACTIVE_STATUSES)
+    return [s for s in active_statuses() if s == status] or list(active_statuses())
 
 
 def create_web_router(  # noqa: C901, PLR0915 - registers every route
@@ -275,9 +280,10 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
 
     @router.get("/static/{filename}", name="web_static", include_in_schema=False)
     async def web_static(filename: str) -> FileResponse:
-        if filename not in STATIC_FILES:
+        media_type = static_media_type(filename)
+        if media_type is None:
             raise HTTPException(status_code=404)
-        return FileResponse(STATIC_DIR / filename, media_type=STATIC_FILES[filename])
+        return FileResponse(Path(__file__).parent / "static" / filename, media_type=media_type)
 
     @root_router.get("/healthz", name="healthz", include_in_schema=False)
     async def healthz(
@@ -300,7 +306,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
             )
 
     async def overview_context(insights: InsightsService) -> dict[str, object]:
-        window = WINDOWS["1h"]
+        window = timedelta(hours=1)
         slots = chart_slots(
             await insights.throughput_timeseries(window),
             window,
@@ -337,8 +343,8 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
     ) -> dict[str, object]:
         return {
             "stats": await insights.entrypoint_stats(parse_window(window)),
-            "window": window if window in WINDOWS else "1h",
-            "windows": list(WINDOWS),
+            "window": window if window in windows() else "1h",
+            "windows": list(windows()),
         }
 
     @router.get("/entrypoints", name="entrypoints", response_class=HTMLResponse)
@@ -373,23 +379,24 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         page: int,
     ) -> dict[str, object]:
         page = max(page, 1)
+        size = page_size()
         jobs = await insights.browse_queue(
-            limit=PAGE_SIZE + 1,
-            offset=(page - 1) * PAGE_SIZE,
+            limit=size + 1,
+            offset=(page - 1) * size,
             statuses=parse_statuses(status),
             entrypoints=[entrypoint] if entrypoint else None,
         )
-        has_next = len(jobs) > PAGE_SIZE
+        has_next = len(jobs) > size
         query = {"status": status, "entrypoint": entrypoint}
 
         def partial(page_no: int) -> str:
             return str(request.url_for("partial_jobs").include_query_params(**query, page=page_no))
 
         return {
-            "jobs": jobs[:PAGE_SIZE],
+            "jobs": jobs[:size],
             "status": status,
             "entrypoint": entrypoint,
-            "statuses": ACTIVE_STATUSES,
+            "statuses": active_statuses(),
             "page": page,
             "filter_url": str(request.url_for("partial_jobs")),
             "prev_url": partial(page - 1) if page > 1 else None,
@@ -478,7 +485,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         insights: InsightsService,
         stale_after: int,
     ) -> dict[str, object]:
-        threshold = timedelta(seconds=stale_after) if stale_after > 0 else DEFAULT_STALE_THRESHOLD
+        threshold = timedelta(seconds=stale_after) if stale_after > 0 else default_stale_threshold()
         return {
             "workers": await insights.active_workers(),
             "stale": await insights.stale_jobs(threshold),

@@ -13,27 +13,26 @@ from datetime import datetime, timedelta
 from pgqueuer.domain import models, types
 from pgqueuer.ports.repository import InsightsRepositoryPort, QueueRepositoryPort
 
-DEFAULT_WINDOW = timedelta(hours=1)
-MAX_WINDOW = timedelta(hours=24)
-DEFAULT_STALE_THRESHOLD = timedelta(minutes=5)
-DEFAULT_BUCKET = timedelta(minutes=1)
+
+def default_stale_threshold() -> timedelta:
+    return timedelta(minutes=5)
 
 
 def clamp_window(last: timedelta | None) -> timedelta:
-    """Bound a look-back window to (0, MAX_WINDOW]; None means DEFAULT_WINDOW."""
+    """Bound a look-back window to (0, 24 hours]; None means one hour."""
     if last is None:
-        return DEFAULT_WINDOW
-    return max(min(last, MAX_WINDOW), timedelta(seconds=1))
+        return timedelta(hours=1)
+    return max(min(last, timedelta(hours=24)), timedelta(seconds=1))
 
 
 def check_bucket(bucket: timedelta | None) -> timedelta:
-    """A timeseries bucket; None means DEFAULT_BUCKET.
+    """A timeseries bucket; None means one minute.
 
     Statistics rows are per second, so a bucket must be a whole number of seconds,
     or a second's count would be split between two buckets.
     """
     if bucket is None:
-        return DEFAULT_BUCKET
+        return timedelta(minutes=1)
     if bucket < timedelta(seconds=1) or bucket % timedelta(seconds=1):
         raise ValueError(f"bucket must be a whole number of seconds, at least one: {bucket!r}")
     return bucket
@@ -83,7 +82,7 @@ class InsightsService:
         limit: int = 100,
     ) -> list[models.StaleJob]:
         if threshold is None:
-            threshold = DEFAULT_STALE_THRESHOLD
+            threshold = default_stale_threshold()
         return await self.repository.stale_jobs(threshold, limit)
 
     async def exception_logs(self, limit: int = 100) -> list[models.Log]:
