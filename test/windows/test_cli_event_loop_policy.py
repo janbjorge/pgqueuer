@@ -11,7 +11,7 @@ from pgqueuer.adapters.cli import cli
 
 def test_off_windows_delegates_to_asyncio_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(cli, "HAS_UVLOOP", False)
+    monkeypatch.setitem(sys.modules, "uvloop", None)
 
     calls: list[Coroutine[object, object, None]] = []
 

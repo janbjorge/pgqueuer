@@ -4,7 +4,7 @@ import pytest
 from typer.testing import CliRunner
 
 from pgqueuer.adapters.cli import cli, sql_cmd
-from pgqueuer.adapters.cli.cli import app
+from pgqueuer.adapters.cli.cli import create_app
 from pgqueuer.domain.schema.model import Plan
 from pgqueuer.domain.settings import DBSettings
 
@@ -21,7 +21,7 @@ SQL_COMMANDS = [
 def test_sql_commands_emit_sql(args: list[str], marker: str) -> None:
     """SQL on stdout: expected statements, semicolon-terminated, one trailing newline,
     no dash separator lines."""
-    result = CliRunner().invoke(app, args)
+    result = CliRunner().invoke(create_app(), args)
     assert result.exit_code == 0, result.output
     assert marker in result.output
     assert result.output.endswith(";\n")
@@ -32,10 +32,10 @@ def test_sql_commands_emit_sql(args: list[str], marker: str) -> None:
 def test_sql_statements_are_left_aligned() -> None:
     """Top-level statements start at column 0; only inner structure (columns,
     plpgsql body) is indented."""
-    uninstall = CliRunner().invoke(app, ["sql", "uninstall"]).output
+    uninstall = CliRunner().invoke(create_app(), ["sql", "uninstall"]).output
     assert all(line.startswith("DROP") for line in uninstall.splitlines() if line.strip())
 
-    install = CliRunner().invoke(app, ["sql", "install"]).output
+    install = CliRunner().invoke(create_app(), ["sql", "install"]).output
     assert install.startswith("-- pgqueuer ")
     assert "\nCREATE TYPE" in install
     assert "\n    CREATE TABLE" not in install
@@ -43,8 +43,8 @@ def test_sql_statements_are_left_aligned() -> None:
 
 
 def test_sql_commands_are_deterministic() -> None:
-    first = CliRunner().invoke(app, ["sql", "upgrade"]).output
-    second = CliRunner().invoke(app, ["sql", "upgrade"]).output
+    first = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
+    second = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
     assert first == second
 
 
@@ -55,13 +55,16 @@ def test_sql_install_respects_prefix_and_schema(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("PGQUEUER_PREFIX", raising=False)
     monkeypatch.delenv("PGQUEUER_SCHEMA", raising=False)
 
-    result = CliRunner().invoke(app, ["--prefix", "foo_", "--schema", "myschema", "sql", "install"])
+    result = CliRunner().invoke(
+        create_app(), ["--prefix", "foo_", "--schema", "myschema", "sql", "install"]
+    )
     assert result.exit_code == 0, result.output
     assert "CREATE SCHEMA IF NOT EXISTS myschema;" in result.output
     assert "myschema.foo_pgqueuer" in result.output
 
     no_create = CliRunner().invoke(
-        app, ["--prefix", "foo_", "--schema", "myschema", "sql", "install", "--no-create-schema"]
+        create_app(),
+        ["--prefix", "foo_", "--schema", "myschema", "sql", "install", "--no-create-schema"],
     )
     assert "CREATE SCHEMA" not in no_create.output
 
@@ -79,22 +82,22 @@ def test_sql_install_respects_prefix_and_schema(monkeypatch: pytest.MonkeyPatch)
 )
 def test_sql_commands_respect_prefix(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
     monkeypatch.delenv("PGQUEUER_PREFIX", raising=False)
-    result = CliRunner().invoke(app, ["--prefix", "foo_", "sql", *args])
+    result = CliRunner().invoke(create_app(), ["--prefix", "foo_", "sql", *args])
     assert result.exit_code == 0, result.output
     assert "foo_pgqueuer" in result.output
 
 
 @pytest.mark.parametrize("command", ["install", "upgrade"])
 def test_sql_install_durability_option(command: str) -> None:
-    result = CliRunner().invoke(app, ["sql", command, "-d", "volatile"])
+    result = CliRunner().invoke(create_app(), ["sql", command, "-d", "volatile"])
     assert result.exit_code == 0, result.output
     assert "CREATE UNLOGGED TABLE" in result.output
 
 
 def test_sql_upgrade_widen_id_option() -> None:
     """Assert on the widening itself; DO blocks guard other converge steps too."""
-    with_widen = CliRunner().invoke(app, ["sql", "upgrade"]).output
-    without_widen = CliRunner().invoke(app, ["sql", "upgrade", "--no-widen-id"]).output
+    with_widen = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
+    without_widen = CliRunner().invoke(create_app(), ["sql", "upgrade", "--no-widen-id"]).output
     assert "ALTER COLUMN id TYPE BIGINT" in with_widen
     assert "ALTER SEQUENCE %s AS BIGINT" in with_widen
     assert "ALTER COLUMN id TYPE BIGINT" not in without_widen
@@ -117,7 +120,7 @@ def test_a_rendered_plan_is_headed_and_empty_when_there_is_nothing_to_do() -> No
 
 
 def test_sql_autovac_rollback_option() -> None:
-    result = CliRunner().invoke(app, ["sql", "autovac", "--rollback"])
+    result = CliRunner().invoke(create_app(), ["sql", "autovac", "--rollback"])
     assert "RESET" in result.output
 
 
@@ -130,7 +133,7 @@ def test_sql_commands_never_connect(monkeypatch: pytest.MonkeyPatch, args: list[
         raise AssertionError("sql emission must not reach the event loop")
 
     monkeypatch.setattr(cli, "asyncio_run", raiser)
-    result = CliRunner().invoke(app, args)
+    result = CliRunner().invoke(create_app(), args)
     assert result.exit_code == 0, result.output
 
 
@@ -145,7 +148,7 @@ def test_sql_commands_never_connect(monkeypatch: pytest.MonkeyPatch, args: list[
     ],
 )
 def test_dry_run_is_rejected(args: list[str]) -> None:
-    result = CliRunner().invoke(app, args)
+    result = CliRunner().invoke(create_app(), args)
     assert result.exit_code == 2
     assert "No such option" in result.output
 
@@ -183,15 +186,17 @@ def test_report_upgrade_prefixes_notes(capsys: pytest.CaptureFixture[str]) -> No
 
 def test_sql_upgrade_widen_id_falls_back_to_env() -> None:
     env = {"PGQUEUER_WIDEN_ID": "false"}
-    from_env = CliRunner().invoke(app, ["sql", "upgrade"], env=env).output
-    flag_wins = CliRunner().invoke(app, ["sql", "upgrade", "--widen-id"], env=env).output
+    from_env = CliRunner().invoke(create_app(), ["sql", "upgrade"], env=env).output
+    flag_wins = CliRunner().invoke(create_app(), ["sql", "upgrade", "--widen-id"], env=env).output
     assert "ALTER COLUMN id TYPE BIGINT" not in from_env
     assert "ALTER COLUMN id TYPE BIGINT" in flag_wins
 
 
 def test_sql_install_durability_falls_back_to_env() -> None:
     env = {"PGQUEUER_DURABILITY": "volatile"}
-    from_env = CliRunner().invoke(app, ["sql", "install"], env=env).output
-    flag_wins = CliRunner().invoke(app, ["sql", "install", "-d", "durable"], env=env).output
+    from_env = CliRunner().invoke(create_app(), ["sql", "install"], env=env).output
+    flag_wins = (
+        CliRunner().invoke(create_app(), ["sql", "install", "-d", "durable"], env=env).output
+    )
     assert "UNLOGGED" in from_env
     assert "UNLOGGED" not in flag_wins

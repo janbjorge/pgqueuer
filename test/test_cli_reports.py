@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from pgqueuer import db, queries
-from pgqueuer.adapters.cli.cli import app
+from pgqueuer.adapters.cli.cli import create_app
 from pgqueuer.adapters.persistence.qb import DBSettings
 from pgqueuer.domain import models, types
 from test.helpers import env_from_dsn
@@ -36,11 +36,11 @@ def test_cli_report_empty(dsn: str, command: str, empty_message: str) -> None:
     runner = CliRunner()
     env = env_from_dsn(dsn)
 
-    as_json = runner.invoke(app, [command, "--json"], env=env)
+    as_json = runner.invoke(create_app(), [command, "--json"], env=env)
     assert as_json.exit_code == 0, as_json.output
     assert json.loads(as_json.stdout) == []
 
-    as_text = runner.invoke(app, [command], env=env)
+    as_text = runner.invoke(create_app(), [command], env=env)
     assert as_text.exit_code == 0, as_text.output
     assert as_text.stdout.strip() == empty_message
 
@@ -50,7 +50,7 @@ def test_cli_failed_json_reports_payload_size(dsn: str, pgdriver: db.SyncDriver)
     (job_id,) = queries.SyncQueries(pgdriver).enqueue("ep", b"\x80\xff\x00")
     pgdriver.fetch(f"UPDATE {DBSettings().queue_table} SET status = 'failed' RETURNING id")
 
-    result = CliRunner().invoke(app, ["failed", "--json"], env=env)
+    result = CliRunner().invoke(create_app(), ["failed", "--json"], env=env)
 
     assert result.exit_code == 0, result.output
     (job,) = json.loads(result.stdout)
@@ -73,7 +73,7 @@ def test_cli_stale_json_reports_old_heartbeat(dsn: str, pgdriver: db.SyncDriver)
         f"WHERE id = {stale_id} RETURNING id"
     )
 
-    result = CliRunner().invoke(app, ["stale", "--json", "--threshold", "60"], env=env)
+    result = CliRunner().invoke(create_app(), ["stale", "--json", "--threshold", "60"], env=env)
 
     assert result.exit_code == 0, result.output
     (job,) = json.loads(result.stdout)
@@ -94,7 +94,7 @@ def test_cli_workers_json_groups_picked_jobs(dsn: str, pgdriver: db.SyncDriver) 
         f"queue_manager_id = '{qm_id}' WHERE entrypoint IN ('a', 'b') RETURNING id"
     )
 
-    result = CliRunner().invoke(app, ["workers", "--json"], env=env)
+    result = CliRunner().invoke(create_app(), ["workers", "--json"], env=env)
 
     assert result.exit_code == 0, result.output
     (worker,) = json.loads(result.stdout)
@@ -116,7 +116,7 @@ def test_cli_backlog_json_counts_queued_per_entrypoint(
     pgdriver.fetch(f"UPDATE {table} SET created = NOW() - interval '1 hour' RETURNING id")
     pgdriver.fetch(f"UPDATE {table} SET status = 'picked' WHERE id = {picked_id} RETURNING id")
 
-    result = CliRunner().invoke(app, ["backlog", "--json"], env=env)
+    result = CliRunner().invoke(create_app(), ["backlog", "--json"], env=env)
 
     assert result.exit_code == 0, result.output
     (row,) = json.loads(result.stdout)
@@ -135,7 +135,7 @@ def test_cli_size_json_counts_per_entrypoint_and_status(dsn: str, pgdriver: db.S
         "RETURNING id"
     )
 
-    result = CliRunner().invoke(app, ["size", "--json"], env=env_from_dsn(dsn))
+    result = CliRunner().invoke(create_app(), ["size", "--json"], env=env_from_dsn(dsn))
 
     assert result.exit_code == 0, result.output
     rows = sorted((r["entrypoint"], r["status"], r["count"]) for r in json.loads(result.stdout))
@@ -147,7 +147,7 @@ def test_cli_throughput_json_totals_per_status(dsn: str, pgdriver: db.SyncDriver
     queries.SyncQueries(pgdriver).enqueue("tp", None)
 
     for period in ([], ["--period", "3600"]):
-        result = CliRunner().invoke(app, ["throughput", "--json", *period], env=env)
+        result = CliRunner().invoke(create_app(), ["throughput", "--json", *period], env=env)
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout) == [
             {"entrypoint": "tp", "status": "queued", "total_count": 1}
@@ -167,17 +167,17 @@ def test_cli_log_json_lists_entries_and_filters_exceptions(
         f"'{record.model_dump_json().replace(chr(39), chr(39) * 2)}') RETURNING id"
     )
 
-    every = CliRunner().invoke(app, ["log", "--json"], env=env)
+    every = CliRunner().invoke(create_app(), ["log", "--json"], env=env)
     assert every.exit_code == 0, every.output
     assert sorted(e["status"] for e in json.loads(every.stdout)) == ["exception", "queued"]
 
-    failures = CliRunner().invoke(app, ["log", "--exceptions", "--json"], env=env)
+    failures = CliRunner().invoke(create_app(), ["log", "--exceptions", "--json"], env=env)
     assert failures.exit_code == 0, failures.output
     (entry,) = json.loads(failures.stdout)
     assert entry["job_id"] == job_id
     assert entry["traceback"]["exception_type"] == "ValueError"
 
-    text = CliRunner().invoke(app, ["log", "--exceptions"], env=env)
+    text = CliRunner().invoke(create_app(), ["log", "--exceptions"], env=env)
     assert text.exit_code == 0, text.output
     assert "ValueError: boom" in text.stdout
 
@@ -188,13 +188,15 @@ def test_cli_jobs_json_pages_and_reports_payload_size(dsn: str, pgdriver: db.Syn
     (first,) = q.enqueue("ep", b"\x80\xff\x00")
     (second,) = q.enqueue("ep", None)
 
-    result = CliRunner().invoke(app, ["jobs", "--json", "-n", "1", "--offset", "1"], env=env)
+    result = CliRunner().invoke(
+        create_app(), ["jobs", "--json", "-n", "1", "--offset", "1"], env=env
+    )
     assert result.exit_code == 0, result.output
     (job,) = json.loads(result.stdout)
     assert job["id"] == second
     assert job["payload_bytes"] == 0
 
-    result = CliRunner().invoke(app, ["jobs", "--json", "-n", "1"], env=env)
+    result = CliRunner().invoke(create_app(), ["jobs", "--json", "-n", "1"], env=env)
     (job,) = json.loads(result.stdout)
     assert job["id"] == first
     assert job["payload_bytes"] == 3
@@ -202,7 +204,7 @@ def test_cli_jobs_json_pages_and_reports_payload_size(dsn: str, pgdriver: db.Syn
 
 
 def test_cli_tables_json_lists_the_installed_tables(dsn: str) -> None:
-    result = CliRunner().invoke(app, ["tables", "--json"], env=env_from_dsn(dsn))
+    result = CliRunner().invoke(create_app(), ["tables", "--json"], env=env_from_dsn(dsn))
 
     assert result.exit_code == 0, result.output
     names = {t["table_name"] for t in json.loads(result.stdout)}
@@ -212,7 +214,7 @@ def test_cli_tables_json_lists_the_installed_tables(dsn: str) -> None:
 
 def test_cli_schedules_json(dsn: str, pgdriver: db.SyncDriver) -> None:
     env = env_from_dsn(dsn)
-    empty = CliRunner().invoke(app, ["schedules", "--json"], env=env)
+    empty = CliRunner().invoke(create_app(), ["schedules", "--json"], env=env)
     assert empty.exit_code == 0, empty.output
     assert json.loads(empty.stdout) == []
 
@@ -220,7 +222,7 @@ def test_cli_schedules_json(dsn: str, pgdriver: db.SyncDriver) -> None:
         f"INSERT INTO {DBSettings().schedules_table} (expression, next_run, entrypoint) "
         "VALUES ('* * * * *', NOW(), 'tick') RETURNING id"
     )
-    result = CliRunner().invoke(app, ["schedules", "--json"], env=env)
+    result = CliRunner().invoke(create_app(), ["schedules", "--json"], env=env)
     assert result.exit_code == 0, result.output
     (schedule,) = json.loads(result.stdout)
     assert (schedule["entrypoint"], schedule["expression"]) == ("tick", "* * * * *")
@@ -230,12 +232,12 @@ def test_cli_dashboard_json_prints_statistics_once(dsn: str, pgdriver: db.SyncDr
     env = env_from_dsn(dsn)
     queries.SyncQueries(pgdriver).enqueue("ep", None)
 
-    result = CliRunner().invoke(app, ["dashboard", "--json"], env=env)
+    result = CliRunner().invoke(create_app(), ["dashboard", "--json"], env=env)
     assert result.exit_code == 0, result.output
     (row,) = json.loads(result.stdout)
     assert (row["entrypoint"], row["status"], row["count"]) == ("ep", "queued", 1)
 
-    rejected = CliRunner().invoke(app, ["dashboard", "--json", "--interval", "1"], env=env)
+    rejected = CliRunner().invoke(create_app(), ["dashboard", "--json", "--interval", "1"], env=env)
     assert rejected.exit_code == 2
 
 
@@ -298,7 +300,7 @@ def test_cli_report_prints_times_in_the_terminal_zone(
     # A session zone that is neither UTC nor the terminal's: psycopg returns times in it.
     env = env_from_dsn(dsn) | {"PGTZ": "America/New_York"}
 
-    result = CliRunner().invoke(app, [*factory, *command], env=env)
+    result = CliRunner().invoke(create_app(), [*factory, *command], env=env)
 
     assert result.exit_code == 0, result.output
     assert "2026-01-02 12:04:05+09:00" in result.stdout
@@ -333,7 +335,7 @@ def test_cli_report_json_keeps_the_instant(
     seed_report_rows(pgdriver)
     env = env_from_dsn(dsn) | {"PGTZ": "America/New_York"}
 
-    result = CliRunner().invoke(app, [*factory, *command, "--json"], env=env)
+    result = CliRunner().invoke(create_app(), [*factory, *command, "--json"], env=env)
 
     assert result.exit_code == 0, result.output
     (row,) = json.loads(result.stdout)

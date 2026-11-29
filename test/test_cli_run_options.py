@@ -27,7 +27,7 @@ def test_run_passes_enums_not_strings(monkeypatch: pytest.MonkeyPatch, flag: lis
     monkeypatch.setattr(logconfig, "setup_fancy_logger", lambda level: seen.update(level=level))
     monkeypatch.setattr(supervisor, "run", fake_run)
 
-    result = CliRunner().invoke(cli.app, ["run", "examples.consumer:main", *flag])
+    result = CliRunner().invoke(cli.create_app(), ["run", "examples.consumer:main", *flag])
 
     assert result.exit_code == 0, result.output
     assert isinstance(seen["level"], logconfig.LogLevel)
@@ -37,7 +37,7 @@ def test_run_passes_enums_not_strings(monkeypatch: pytest.MonkeyPatch, flag: lis
 def test_pg_dsn_option_does_not_read_pgdsn(monkeypatch: pytest.MonkeyPatch) -> None:
     """The --pg-dsn option does not read PGDSN (#1126)."""
     monkeypatch.setenv("PGDSN", "postgresql://example/libpq")
-    ctx = typer.main.get_command(cli.app).make_context("pgq", ["install"])
+    ctx = typer.main.get_command(cli.create_app()).make_context("pgq", ["install"])
     assert not ctx.params["pg_dsn"]
 
 
@@ -55,6 +55,7 @@ def test_run_hands_pg_dsn_to_the_factory(
     # PGHOST names an empty directory, so only --pg-dsn can reach the database.
     monkeypatch.setenv("PGHOST", str(tmp_path))
     result = CliRunner().invoke(
-        cli.app, ["--pg-dsn", dsn, "run", f"{__name__}:factory_without_dsn", "--mode", "drain"]
+        cli.create_app(),
+        ["--pg-dsn", dsn, "run", f"{__name__}:factory_without_dsn", "--mode", "drain"],
     )
     assert result.exception is None, result.output

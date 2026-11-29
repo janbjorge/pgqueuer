@@ -39,9 +39,6 @@ def job_progress_bar(total: int | None = None) -> tqdm[NoReturn]:
     return tqdm(total=total, ascii=True, unit=" job", unit_scale=True, file=sys.stdout)
 
 
-app = typer.Typer(add_completion=False)
-
-
 class DriverEnum(str, Enum):
     apg = "apg"
     apgpool = "apgpool"
@@ -183,13 +180,9 @@ class DrainSettings(BaseModel):
         )
 
 
-_shared_inmem: RepositoryPort | None = None
-
-
 async def make_queries(
-    driver: DriverEnum, tracer: TracingProtocol | None, conninfo: str = ""
+    driver: DriverEnum, tracer: TracingProtocol | None, inmem: RepositoryPort, conninfo: str = ""
 ) -> RepositoryPort:
-    global _shared_inmem  # noqa: PLW0603 - in-memory store shared by producer and consumer
     match driver:
         case "apg":
             return Queries(AsyncpgDriver(await asyncpg.connect(dsn=conninfo)), tracer=tracer)
@@ -205,9 +198,7 @@ async def make_queries(
                 tracer=tracer,
             )
         case "mem":
-            if _shared_inmem is None:
-                _shared_inmem = InMemoryQueries(driver=InMemoryDriver(), tracer=tracer)
-            return _shared_inmem
+            return inmem
     raise NotImplementedError(driver)
 
 
@@ -264,6 +255,7 @@ class ThroughputStrategy:
 
     settings: ThroughputSettings
     tracer: TracingProtocol | None
+    shared_inmem: RepositoryPort
     shutdown: asyncio.Event = dataclass_field(
         default_factory=asyncio.Event,
         init=False,
@@ -281,14 +273,14 @@ class ThroughputStrategy:
         cnt = count()
         tasks = []
         for _ in range(self.settings.enqueue):
-            q = await make_queries(self.settings.driver, self.tracer)
+            q = await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
             p = Producer(self.shutdown, q, self.settings.enqueue_batch_size, cnt)
             tasks.append(p.run())
         await asyncio.gather(*tasks)
 
     async def run_dequeuers(self) -> None:
         queries = [
-            await make_queries(self.settings.driver, self.tracer)
+            await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
             for _ in range(self.settings.dequeue)
         ]
         for q in queries:
@@ -313,7 +305,7 @@ class ThroughputStrategy:
         loop.add_signal_handler(signal.SIGTERM, self.graceful_shutdown)
 
         self.settings.pretty_print()
-        queries = await make_queries(self.settings.driver, self.tracer)
+        queries = await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
         await queries.clear_statistics_log()
         await queries.clear_queue()
 
@@ -342,7 +334,9 @@ class ThroughputStrategy:
             if not task.cancelled() and (exc := task.exception()):
                 raise exc
 
-        qsize = await (await make_queries(self.settings.driver, self.tracer)).queue_size()
+        qsize = await (
+            await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
+        ).queue_size()
         return BenchmarkResult(
             created_at=datetime.now(UTC),
             driver=self.settings.driver,
@@ -365,6 +359,7 @@ class DrainStrategy:
 
     settings: DrainSettings
     tracer: TracingProtocol | None
+    shared_inmem: RepositoryPort
     pgqs: list[PgQueuer] = dataclass_field(default_factory=list, init=False)
     tqdm_format_dict: dict[str, str] = dataclass_field(default_factory=dict, init=False)
 
@@ -374,7 +369,7 @@ class DrainStrategy:
             loop.add_signal_handler(sig, self.graceful_shutdown)
 
         self.settings.pretty_print()
-        queries = await make_queries(self.settings.driver, self.tracer)
+        queries = await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
         await queries.clear_statistics_log()
         await queries.clear_queue()
 
@@ -390,7 +385,7 @@ class DrainStrategy:
 
     async def run(self) -> BenchmarkResult:
         queries = [
-            await make_queries(self.settings.driver, self.tracer)
+            await make_queries(self.settings.driver, self.tracer, self.shared_inmem)
             for _ in range(self.settings.dequeue)
         ]
         for q in queries:
@@ -466,7 +461,6 @@ def tracer_from_env() -> TracingProtocol | None:
     return tracer
 
 
-@app.command()
 def main(
     driver: DriverEnum = typer.Option(DriverEnum.apg, "-d", "--driver"),
     timer: float = typer.Option(30.0, "-t", "--time"),
@@ -478,6 +472,8 @@ def main(
     output_json: Path | None = typer.Option(None),
     strategy: StrategyEnum = typer.Option(StrategyEnum.throughput, "-s", "--strategy"),
 ) -> None:
+    tracer = tracer_from_env()
+    shared_inmem = InMemoryQueries(driver=InMemoryDriver(), tracer=tracer)
     if strategy is StrategyEnum.drain:
         drain_settings = DrainSettings(
             driver=driver,
@@ -487,7 +483,7 @@ def main(
             dequeue_batch_size=dequeue_batch_size,
             output_json=output_json,
         )
-        strategy_impl: BenchmarkStrategy = DrainStrategy(drain_settings, tracer_from_env())
+        strategy_impl: BenchmarkStrategy = DrainStrategy(drain_settings, tracer, shared_inmem)
     else:
         tp_settings = ThroughputSettings(
             driver=driver,
@@ -499,7 +495,7 @@ def main(
             enqueue_batch_size=enqueue_batch_size,
             output_json=output_json,
         )
-        strategy_impl = ThroughputStrategy(tp_settings, tracer_from_env())
+        strategy_impl = ThroughputStrategy(tp_settings, tracer, shared_inmem)
     runner = BenchmarkRunner(strategy=strategy_impl, output_json=output_json)
     uvloop.run(runner.execute())
 
@@ -509,4 +505,4 @@ if __name__ == "__main__":
 
     _logconfig.setup_fancy_logger(_logconfig.LogLevel.INFO)
     with suppress(KeyboardInterrupt):
-        app()
+        typer.run(main)

@@ -7,7 +7,7 @@ from pgqueuer.adapters.cli import cli
 
 def main() -> None:
     with contextlib.suppress(KeyboardInterrupt):
-        cli.app(prog_name="pgqueuer")
+        cli.create_app()(prog_name="pgqueuer")
 
 
 if __name__ == "__main__":

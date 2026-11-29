@@ -658,11 +658,11 @@ def test_cli_run_forwards_extra_args_via_typer() -> None:
     """Verify the CLI plumbing: args after -- reach the factory_args parameter."""
     from typer.testing import CliRunner
 
-    from pgqueuer.adapters.cli.cli import app
+    from pgqueuer.adapters.cli.cli import create_app
 
     runner = CliRunner()
     result = runner.invoke(
-        app,
+        create_app(),
         ["run", "nonexistent_module:fn", "--batch-size", "5", "--", "arg1", "--flag"],
     )
     assert result.exit_code != 0
@@ -673,9 +673,9 @@ def test_cli_run_rejects_typo_before_separator() -> None:
     """Typos in pgq options before -- must still be caught."""
     from typer.testing import CliRunner
 
-    from pgqueuer.adapters.cli.cli import app
+    from pgqueuer.adapters.cli.cli import create_app
 
     runner = CliRunner()
-    result = runner.invoke(app, ["run", "mod:fn", "--btach-size", "5"])
+    result = runner.invoke(create_app(), ["run", "mod:fn", "--btach-size", "5"])
     assert result.exit_code != 0
     assert "No such option" in result.output or "btach-size" in result.output
