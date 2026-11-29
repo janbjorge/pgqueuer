@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
-from typing import Literal, assert_never
+from typing import Literal, TypeAlias, assert_never
 
 import pytest
 
@@ -42,11 +42,19 @@ from pgqueuer.domain.types import (
 )
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 
-Repository = queries.Queries | InMemoryQueries
+Repository: TypeAlias = queries.Queries | InMemoryQueries
 
-OWNER = QueueManagerId(uuid.UUID("00000000-0000-0000-0000-000000000001"))
-TIMEOUT = timedelta(seconds=30)
-EP = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
+
+def owner() -> QueueManagerId:
+    return QueueManagerId(uuid.UUID("00000000-0000-0000-0000-000000000001"))
+
+
+def timeout() -> timedelta:
+    return timedelta(seconds=30)
+
+
+def ep() -> dict[QueueEntrypoint, EntrypointExecutionParameter]:
+    return {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
 
 
 def pair(apgdriver: AsyncpgDriver) -> tuple[InMemoryQueries, queries.Queries]:
@@ -170,25 +178,27 @@ async def trace(q: Repository) -> list[object]:  # noqa: PLR0915 - one scripted 
     await step("enqueue-low", q.enqueue("ep", b"low", priority=1))
     await step("enqueue-other", q.enqueue("other", b"side"))
     await step("defer", q.enqueue("ep", b"later", execute_after=timedelta(hours=1)))
-    picked = as_jobs(await step("dequeue", q.dequeue(10, EP, OWNER, None, TIMEOUT)))
+    picked = as_jobs(await step("dequeue", q.dequeue(10, ep(), owner(), None, timeout())))
     await step("complete", q.log_jobs([(job, "successful", None) for job in picked]))
 
     await step("enqueue-g1", q.enqueue("g", b"g1"))
     await step("enqueue-g2", q.enqueue("g", b"g2"))
     global_ep = {QueueEntrypoint("g"): EntrypointExecutionParameter(0)}
-    first = as_jobs(await step("dequeue-global", q.dequeue(10, global_ep, OWNER, 1, TIMEOUT)))
-    await step("global-blocked", q.dequeue(10, global_ep, OWNER, 1, TIMEOUT))
+    first = as_jobs(await step("dequeue-global", q.dequeue(10, global_ep, owner(), 1, timeout())))
+    await step("global-blocked", q.dequeue(10, global_ep, owner(), 1, timeout()))
     await step("complete-global", q.log_jobs([(first[0], "exception", None)]))
 
     plain = as_id(await step("enqueue-plain", q.enqueue("plain", b"x")))
     plain_ep = {QueueEntrypoint("plain"): EntrypointExecutionParameter(0)}
-    (failed_job,) = as_jobs(await step("pick-plain", q.dequeue(1, plain_ep, OWNER, None, TIMEOUT)))
+    (failed_job,) = as_jobs(
+        await step("pick-plain", q.dequeue(1, plain_ep, owner(), None, timeout()))
+    )
     await step("fail-plain", q.log_jobs([(failed_job, "failed", None)]))
     await step("requeue-plain", q.requeue_jobs([plain]))
 
     hold = {QueueEntrypoint("hold"): EntrypointExecutionParameter(0)}
     await step("enqueue-hold", q.enqueue("hold", b"hold", dedupe_key="hold"))
-    (held,) = as_jobs(await step("pick-hold", q.dequeue(1, hold, OWNER, None, TIMEOUT)))
+    (held,) = as_jobs(await step("pick-hold", q.dequeue(1, hold, owner(), None, timeout())))
     await step("fail-hold", q.log_jobs([(held, "failed", None)]))
     await step("enqueue-hold-again", q.enqueue("hold", b"hold-2", dedupe_key="hold"))
 
@@ -196,13 +206,13 @@ async def trace(q: Repository) -> list[object]:  # noqa: PLR0915 - one scripted 
     cancel_id = as_id(
         await step("enqueue-cancel", q.enqueue("cancel", b"cancel", dedupe_key="cancel"))
     )
-    await step("pick-cancel", q.dequeue(1, cancel, OWNER, None, TIMEOUT))
+    await step("pick-cancel", q.dequeue(1, cancel, owner(), None, timeout()))
     await step("cancel", q.mark_job_as_cancelled([cancel_id]))
     await step("enqueue-cancel-again", q.enqueue("cancel", b"cancel-2", dedupe_key="cancel"))
 
     retry = {QueueEntrypoint("retry"): EntrypointExecutionParameter(0)}
     await step("enqueue-retry", q.enqueue("retry", b"retry", dedupe_key="retry"))
-    (retried,) = as_jobs(await step("pick-retry", q.dequeue(1, retry, OWNER, None, TIMEOUT)))
+    (retried,) = as_jobs(await step("pick-retry", q.dequeue(1, retry, owner(), None, timeout())))
     await step("retry", q.retry_job(retried, timedelta(0), None))
 
     await step("clear-other", q.clear_queue("other"))
@@ -251,7 +261,7 @@ async def test_eligible_queued_work_capacity_matches(apgdriver: AsyncpgDriver) -
     limited = {QueueEntrypoint("ep"): EntrypointExecutionParameter(1)}
     for q in (memory, postgres):
         await q.enqueue(["ep", "ep"], [None, None], [0, 0])
-        await q.dequeue(10, limited, OWNER, None, TIMEOUT)
+        await q.dequeue(10, limited, owner(), None, timeout())
     for limits, expected in (([1], 0), ([2], 1), ([0], 1)):
         assert await memory.eligible_queued_work(eps, concurrency_limits=limits) == expected
         assert await postgres.eligible_queued_work(eps, concurrency_limits=limits) == expected
@@ -266,8 +276,8 @@ async def test_next_stale_eta_matches(apgdriver: AsyncpgDriver) -> None:
     for q in (memory, postgres):
         assert await q.next_stale_eta(eps, queue_manager_id=other, heartbeat_timeout=hour) is None
         await q.enqueue(["ep", "ep"], [None, None], [0, 0])
-        await q.dequeue(1, EP, OWNER, None, TIMEOUT)
-        assert await q.next_stale_eta(eps, queue_manager_id=OWNER, heartbeat_timeout=hour) is None
+        await q.dequeue(1, ep(), owner(), None, timeout())
+        assert await q.next_stale_eta(eps, queue_manager_id=owner(), heartbeat_timeout=hour) is None
         expired = await q.next_stale_eta(
             eps, queue_manager_id=other, heartbeat_timeout=timedelta(0)
         )
@@ -283,7 +293,7 @@ async def test_queue_size_order_matches(apgdriver: AsyncpgDriver) -> None:
     for q in (memory, postgres):
         await q.enqueue("b", b"1")
         await q.enqueue(["a", "a"], [b"1", b"2"], [0, 0])
-        await q.dequeue(1, entrypoints, OWNER, None, TIMEOUT)
+        await q.dequeue(1, entrypoints, owner(), None, timeout())
     assert norm_value(await memory.queue_size()) == norm_value(await postgres.queue_size())
 
 
@@ -324,7 +334,7 @@ async def test_requeue_keeps_dedupe_key(apgdriver: AsyncpgDriver) -> None:
 
     async def run(q: Repository) -> tuple[str, list[tuple[str, int]]]:
         job_id = as_id(await q.enqueue("ep", b"first", dedupe_key="sync-42"))
-        (job,) = await q.dequeue(1, EP, OWNER, None, TIMEOUT)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
         await q.log_jobs([(job, "failed", None)])
         await q.requeue_jobs([job_id])
         try:
@@ -351,7 +361,7 @@ async def test_requeue_conflict_matches(apgdriver: AsyncpgDriver) -> None:
 
     async def run(q: Repository) -> tuple[object, list[tuple[str, str]]]:
         original = as_id(await q.enqueue("ep", b"a", dedupe_key="k"))
-        (job,) = await q.dequeue(1, EP, OWNER, None, TIMEOUT)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
         await q.log_jobs([(job, "failed", None)])
         await q.enqueue("ep", b"b", dedupe_key="k")
         single = await requeue_error(q, [original])
@@ -362,7 +372,7 @@ async def test_requeue_conflict_matches(apgdriver: AsyncpgDriver) -> None:
         }
         ba = as_id(await q.enqueue("ba", b"ba", dedupe_key="ba"))
         bb = as_id(await q.enqueue("bb", b"bb", dedupe_key="bb"))
-        picked = await q.dequeue(2, batch, OWNER, None, TIMEOUT)
+        picked = await q.dequeue(2, batch, owner(), None, timeout())
         await q.log_jobs([(row, "failed", None) for row in picked])
         await q.enqueue("bb", b"live", dedupe_key="bb")
         jobs = [(str(row.entrypoint), row.status) for row in await q.browse_queue(limit=20)]
@@ -377,7 +387,7 @@ async def test_cancel_failed_job_keeps_newer_dedupe_key(apgdriver: AsyncpgDriver
 
     async def run(q: Repository) -> str:
         failed = as_id(await q.enqueue("ep", b"a", dedupe_key="k"))
-        (job,) = await q.dequeue(1, EP, OWNER, None, TIMEOUT)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
         await q.log_jobs([(job, "failed", None)])
         await q.enqueue("ep", b"b", dedupe_key="k")
         await q.mark_job_as_cancelled([failed])
@@ -441,7 +451,7 @@ async def test_throughput_summary_order_matches(apgdriver: AsyncpgDriver) -> Non
 
     async def run(q: Repository) -> list[tuple[str, int]]:
         await q.enqueue("ep", b"a")
-        (job,) = await q.dequeue(1, EP, OWNER, None, TIMEOUT)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
         await q.log_jobs([(job, "successful", None)])
         rows = await q.throughput_summary()
         return [(row.status, row.total_count) for row in rows]
@@ -450,7 +460,8 @@ async def test_throughput_summary_order_matches(apgdriver: AsyncpgDriver) -> Non
 
 
 # Seconds after an hour boundary, and the statistics count stored at that second.
-BUCKET_ROWS = ((0, 1), (59, 2), (60, 4), (899, 8), (900, 16), (3599, 32), (3600, 64))
+def bucket_rows() -> tuple[tuple[int, int], ...]:
+    return ((0, 1), (59, 2), (60, 4), (899, 8), (900, 16), (3599, 32), (3600, 64))
 
 
 @pytest.mark.parametrize(
@@ -459,7 +470,7 @@ BUCKET_ROWS = ((0, 1), (59, 2), (60, 4), (899, 8), (900, 16), (3599, 32), (3600,
         (None, {0: 3, 60: 4, 840: 8, 900: 16, 3540: 32, 3600: 64}),
         (timedelta(minutes=15), {0: 15, 900: 16, 2700: 32, 3600: 64}),
         (timedelta(hours=1), {0: 63, 3600: 64}),
-        (timedelta(seconds=1), dict(BUCKET_ROWS)),
+        (timedelta(seconds=1), dict(bucket_rows())),
     ),
 )
 async def test_throughput_timeseries_bucket_matches(
@@ -469,7 +480,7 @@ async def test_throughput_timeseries_bucket_matches(
 ) -> None:
     memory, postgres = pair(apgdriver)
     start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
-    for offset, count in BUCKET_ROWS:
+    for offset, count in bucket_rows():
         await apgdriver.execute(
             f"INSERT INTO {postgres.qbq.qualified.statistics_table} "
             "(created, count, priority, status, entrypoint) "
@@ -509,7 +520,7 @@ async def test_throughput_timeseries_unaligned_bucket_matches(
     """Buckets that don't divide an hour start from the same origin on both adapters."""
     memory, postgres = pair(apgdriver)
     start = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=3)
-    for offset, count in BUCKET_ROWS:
+    for offset, count in bucket_rows():
         await apgdriver.execute(
             f"INSERT INTO {postgres.qbq.qualified.statistics_table} "
             "(created, count, priority, status, entrypoint) "
@@ -534,4 +545,4 @@ async def test_throughput_timeseries_unaligned_bucket_matches(
 
     memory_rows, postgres_rows = await run(memory), await run(postgres)
     assert memory_rows == postgres_rows
-    assert sum(count for _, count in postgres_rows) == sum(count for _, count in BUCKET_ROWS)
+    assert sum(count for _, count in postgres_rows) == sum(count for _, count in bucket_rows())

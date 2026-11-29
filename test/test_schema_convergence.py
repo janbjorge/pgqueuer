@@ -21,9 +21,11 @@ from pgqueuer.domain.schema.model import Schema, Table
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.queries import EntrypointExecutionParameter, Queries
-from test.helpers import RELEASES_DIR, collapse, declared_schema, install_release
+from test.helpers import collapse, declared_schema, install_release, releases_dir
 
-RELEASES = sorted(path.stem for path in RELEASES_DIR.glob("*.sql"))
+
+def releases() -> list[str]:
+    return sorted(path.stem for path in releases_dir().glob("*.sql"))
 
 
 class Gap(NamedTuple):
@@ -127,7 +129,7 @@ async def upgraded(driver: AsyncpgDriver, release: str) -> Queries:
     return queries
 
 
-@pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.parametrize("release", releases())
 async def test_upgrade_reaches_the_declaration(apgdriver: AsyncpgDriver, release: str) -> None:
     """Upgrading any release reaches every object the model declares."""
     settings = DBSettings()
@@ -137,7 +139,7 @@ async def test_upgrade_reaches_the_declaration(apgdriver: AsyncpgDriver, release
     assert shortfall(live, declared_schema(settings)) == []
 
 
-@pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.parametrize("release", releases())
 async def test_upgraded_release_runs_a_job(apgdriver: AsyncpgDriver, release: str) -> None:
     """The queue works end to end after upgrading, not merely on paper."""
     queries = await upgraded(apgdriver, release)
@@ -154,7 +156,7 @@ async def test_upgraded_release_runs_a_job(apgdriver: AsyncpgDriver, release: st
     await queries.log_jobs([(jobs[0], "successful", None)])
 
 
-@pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.parametrize("release", releases())
 async def test_upgraded_release_aggregates_statistics(
     apgdriver: AsyncpgDriver,
     release: str,
@@ -171,7 +173,7 @@ async def test_upgraded_release_aggregates_statistics(
     assert await queries.log_statistics(limit=10) != []
 
 
-@pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.parametrize("release", releases())
 async def test_nothing_is_left_to_do_after_upgrade(apgdriver: AsyncpgDriver, release: str) -> None:
     """The planner, run against the real catalog, has no statement left to emit.
 

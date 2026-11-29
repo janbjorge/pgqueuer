@@ -14,13 +14,12 @@ from pgqueuer.adapters import connections
 from pgqueuer.adapters.cli.cli import AppConfig, create_default_queries_factory
 from pgqueuer.domain.settings import ConnectionSettings
 
-pytestmark = pytest.mark.usefixtures("clean_connection_env")
-
 
 def with_query_param(dsn: str, param: str) -> str:
     return f"{dsn}{'&' if '?' in dsn else '?'}{param}"
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestAsyncpgConnectKwargs:
     def test_unset_optionals_produce_no_kwargs(self) -> None:
         assert connections._asyncpg_connect_kwargs(ConnectionSettings()) == {}
@@ -49,6 +48,7 @@ class TestAsyncpgConnectKwargs:
         assert kwargs == {"server_settings": {"application_name": "pgq-test"}}
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestPsycopgConnectKwargs:
     def test_default_is_autocommit_only(self) -> None:
         assert connections._psycopg_connect_kwargs(ConnectionSettings()) == {"autocommit": True}
@@ -68,6 +68,7 @@ class TestPsycopgConnectKwargs:
         assert kwargs == {"autocommit": True, "application_name": "pgq"}
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestCreateAsyncpgPoolForwarding:
     async def test_sizes_forwarded_and_dsn_verbatim(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import asyncpg
@@ -125,6 +126,7 @@ async def run_cli_factory_capturing(
     return captured
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestCliDefaultFactory:
     async def test_forwards_connection_settings_from_env(
         self, monkeypatch: pytest.MonkeyPatch
@@ -141,6 +143,7 @@ class TestCliDefaultFactory:
         assert captured == {"dsn": "postgresql://x/y"}
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestAsyncpgPoolIntegration:
     async def test_pool_executes_query(self, dsn: str) -> None:
         async with connections.create_asyncpg_pool(dsn=dsn) as pool:
@@ -165,6 +168,7 @@ class TestAsyncpgPoolIntegration:
         assert connection.is_closed()
 
 
+@pytest.mark.usefixtures("clean_connection_env")
 class TestPsycopgPoolIntegration:
     async def test_pool_executes_query_with_autocommit(self, dsn: str) -> None:
         async with (

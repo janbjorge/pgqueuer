@@ -8,16 +8,18 @@ from pgqueuer.adapters.cli.cli import create_app
 from pgqueuer.domain.schema.model import Plan
 from pgqueuer.domain.settings import DBSettings
 
-SQL_COMMANDS = [
-    (["sql", "install"], "CREATE TYPE"),
-    (["sql", "uninstall"], "DROP TABLE"),
-    (["sql", "upgrade"], "ALTER TABLE"),
-    (["sql", "durability", "volatile"], "SET UNLOGGED"),
-    (["sql", "autovac"], "autovacuum_vacuum_scale_factor"),
-]
+
+def sql_commands() -> list[tuple[list[str], str]]:
+    return [
+        (["sql", "install"], "CREATE TYPE"),
+        (["sql", "uninstall"], "DROP TABLE"),
+        (["sql", "upgrade"], "ALTER TABLE"),
+        (["sql", "durability", "volatile"], "SET UNLOGGED"),
+        (["sql", "autovac"], "autovacuum_vacuum_scale_factor"),
+    ]
 
 
-@pytest.mark.parametrize(("args", "marker"), SQL_COMMANDS)
+@pytest.mark.parametrize(("args", "marker"), sql_commands())
 def test_sql_commands_emit_sql(args: list[str], marker: str) -> None:
     """SQL on stdout: expected statements, semicolon-terminated, one trailing newline,
     no dash separator lines."""
@@ -126,7 +128,7 @@ def test_sql_autovac_rollback_option() -> None:
 
 @pytest.mark.parametrize(
     "args",
-    [args for args, _ in SQL_COMMANDS] + [["sql", "autovac", "--rollback"]],
+    [args for args, _ in sql_commands()] + [["sql", "autovac", "--rollback"]],
 )
 def test_sql_commands_never_connect(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
     def raiser(*args: object) -> None:

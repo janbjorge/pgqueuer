@@ -20,12 +20,14 @@ from pgqueuer.domain.types import JOB_STATUS, JobId, QueueEntrypoint, QueueManag
 from pgqueuer.models import Job
 from pgqueuer.ports import RepositoryPort
 
+
 # Tables whose id was int4 SERIAL before #671 and gets widened to BIGINT.
-WIDENED_ID_TABLES = [
-    qb.DBSettings().queue_table,
-    qb.DBSettings().statistics_table,
-    qb.DBSettings().schedules_table,
-]
+def widened_id_tables() -> list[str]:
+    return [
+        qb.DBSettings().queue_table,
+        qb.DBSettings().statistics_table,
+        qb.DBSettings().schedules_table,
+    ]
 
 
 def queries_for(driver: db.Driver, settings: qb.DBSettings) -> Queries:
@@ -145,10 +147,11 @@ def declared_schema(settings: qb.DBSettings) -> Schema:
     return collapse(target(settings))
 
 
-RELEASES_DIR = Path(__file__).parent / "schema_releases"
+def releases_dir() -> Path:
+    return Path(__file__).parent / "schema_releases"
 
 
 async def install_release(driver: db.Driver, release: str) -> None:
     """Replace the template schema with the one *release* shipped."""
     await Queries(driver).uninstall()
-    await driver.execute((RELEASES_DIR / f"{release}.sql").read_text())
+    await driver.execute((releases_dir() / f"{release}.sql").read_text())
