@@ -2,6 +2,4 @@
 
 from __future__ import annotations
 
-from pgqueuer.core.sm import SchedulerManager
-
-__all__ = ["SchedulerManager"]
+from pgqueuer.core.sm import SchedulerManager as SchedulerManager

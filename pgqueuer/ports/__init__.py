@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from pgqueuer.ports.driver import Driver, SyncDriver
+from pgqueuer.ports.driver import Driver as Driver, SyncDriver as SyncDriver
 from pgqueuer.ports.repository import (
-    NotificationPort,
-    QueryBuilderEnvironmentPort,
-    QueueRepositoryPort,
-    ScheduleRepositoryPort,
-    SchemaManagementPort,
+    NotificationPort as NotificationPort,
+    QueryBuilderEnvironmentPort as QueryBuilderEnvironmentPort,
+    QueueRepositoryPort as QueueRepositoryPort,
+    ScheduleRepositoryPort as ScheduleRepositoryPort,
+    SchemaManagementPort as SchemaManagementPort,
 )
-from pgqueuer.ports.tracing import TracingProtocol
+from pgqueuer.ports.tracing import TracingProtocol as TracingProtocol
 
 
 class RepositoryPort(
@@ -21,16 +21,3 @@ class RepositoryPort(
     Protocol,
 ):
     """Combined repository protocol for drop-in adapter implementations."""
-
-
-__all__ = [
-    "Driver",
-    "NotificationPort",
-    "QueryBuilderEnvironmentPort",
-    "QueueRepositoryPort",
-    "RepositoryPort",
-    "ScheduleRepositoryPort",
-    "SchemaManagementPort",
-    "SyncDriver",
-    "TracingProtocol",
-]

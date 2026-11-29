@@ -10,11 +10,13 @@ from pgqueuer.adapters.persistence.composer import ComposedQuery, SqlComposer
 from pgqueuer.adapters.persistence.dequeue import dequeue_limited_sql, dequeue_sql, due
 from pgqueuer.domain.schema.queue import dedupe_predicate
 from pgqueuer.domain.schema.statistics import unique_count_key
+
+# Re-export for backward compatibility within the adapter layer
 from pgqueuer.domain.settings import (
-    DBSettings,
-    Durability,
-    DurabilityPolicy,
-    QualifiedNames,
+    DBSettings as DBSettings,
+    Durability as Durability,
+    DurabilityPolicy as DurabilityPolicy,
+    QualifiedNames as QualifiedNames,
 )
 from pgqueuer.domain.types import (
     OnConflict,
@@ -22,17 +24,6 @@ from pgqueuer.domain.types import (
     QueueManagerId,
     SortOrder,
 )
-
-# Re-export for backward compatibility within the adapter layer
-__all__ = [
-    "DBSettings",
-    "Durability",
-    "DurabilityPolicy",
-    "QualifiedNames",
-    "QueryBuilderEnvironment",
-    "QueryQueueBuilder",
-    "QuerySchedulerBuilder",
-]
 
 
 @dataclasses.dataclass

@@ -2,10 +2,5 @@
 
 from __future__ import annotations
 
-from pgqueuer.adapters.inmemory.driver import InMemoryDriver
-from pgqueuer.adapters.inmemory.queries import InMemoryQueries
-
-__all__ = [
-    "InMemoryDriver",
-    "InMemoryQueries",
-]
+from pgqueuer.adapters.inmemory.driver import InMemoryDriver as InMemoryDriver
+from pgqueuer.adapters.inmemory.queries import InMemoryQueries as InMemoryQueries
