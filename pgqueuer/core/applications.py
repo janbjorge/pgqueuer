@@ -58,7 +58,7 @@ class PgQueuer:
     # PGQUEUER_* env vars. Pass settings to your own ``queries`` instead when you
     # bring one.
     settings: DBSettings | None = None
-    # Tracer for the queue manager and the default queries. None uses the global tracer.
+    # Tracer for the queue manager and the default queries. With None, they do not trace.
     # With your own ``queries``, give them the same tracer; PgQueuer raises otherwise.
     tracer: TracingProtocol | None = None
     shutdown: asyncio.Event = dataclasses.field(

@@ -12,6 +12,7 @@ collector is needed.  The tests verify that:
 
 from __future__ import annotations
 
+import sys
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -374,18 +375,14 @@ async def test_queue_manager_span_status_follows_handler(
 
 
 def test_trace_publish_graceful_without_otel(monkeypatch: pytest.MonkeyPatch) -> None:
-    import pgqueuer.adapters.tracing.opentelemetry as otel_mod
-
-    monkeypatch.setattr(otel_mod, "HAS_OTEL", False)
+    monkeypatch.setitem(sys.modules, "opentelemetry", None)
     t = OpenTelemetryTracing()
     headers = list(t.trace_publish(["ep_a", "ep_b"]))
     assert headers == [{}, {}]
 
 
 async def test_trace_process_graceful_without_otel(monkeypatch: pytest.MonkeyPatch) -> None:
-    import pgqueuer.adapters.tracing.opentelemetry as otel_mod
-
-    monkeypatch.setattr(otel_mod, "HAS_OTEL", False)
+    monkeypatch.setitem(sys.modules, "opentelemetry", None)
     t = OpenTelemetryTracing()
     job = _make_job(headers={"otel": {"traceparent": "00-abc-def-01"}})
 

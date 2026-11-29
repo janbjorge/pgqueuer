@@ -31,7 +31,6 @@ from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import CronEntrypoint, HealthCheckId, QueueEntrypoint, QueueManagerId
-from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback, SyncDriver
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
@@ -98,7 +97,6 @@ class Queries:
     qbq: qb.QueryQueueBuilder = dataclasses.field(init=False)
     qbs: qb.QuerySchedulerBuilder = dataclasses.field(init=False)
 
-    # Optional injected tracer; falls back to the global ``tracing.TRACER.tracer``.
     tracer: TracingProtocol | None = None
 
     def __post_init__(self) -> None:
@@ -417,12 +415,11 @@ class Queries:
         normed_params = query_helpers.normalize_enqueue_params(
             entrypoint, payload, priority, execute_after, dedupe_key, headers
         )
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
+        if self.tracer:
             normed_params.headers = list(
                 merge_tracing_headers(
                     normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
+                    self.tracer.trace_publish(normed_params.entrypoint),
                 )
             )
 
@@ -910,7 +907,6 @@ class SyncQueries:
 
     qbq: qb.QueryQueueBuilder = dataclasses.field(init=False)
 
-    # Optional injected tracer; falls back to the global ``tracing.TRACER.tracer``.
     tracer: TracingProtocol | None = None
 
     def __post_init__(self) -> None:
@@ -993,12 +989,11 @@ class SyncQueries:
             headers,
         )
 
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
+        if self.tracer:
             normed_params.headers = list(
                 merge_tracing_headers(
                     normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
+                    self.tracer.trace_publish(normed_params.entrypoint),
                 )
             )
 

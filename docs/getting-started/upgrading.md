@@ -335,15 +335,20 @@ Public API shims (`pgqueuer.db`, `pgqueuer.queries`, `pgqueuer.qm`,
 `pgqueuer.sm`, `pgqueuer.executors`, `pgqueuer.errors`, `pgqueuer.applications`,
 `pgqueuer.factories`, `pgqueuer.types`, `pgqueuer.models`) are **unchanged**.
 
-## 9. Tracing singleton moved
+## 9. Pass the tracer with `tracer=`
 
 ```python
 # Before
-from pgqueuer.adapters.tracing import TRACER, set_tracing_class
+set_tracing_class(LogfireTracing())
+pgq = PgQueuer(driver)
 
 # After
-from pgqueuer.ports.tracing import TRACER, set_tracing_class
+pgq = PgQueuer(driver, tracer=LogfireTracing())
 ```
+
+`TRACER`, `TracingConfig` and `set_tracing_class()` no longer exist. Pass
+`tracer=` to `PgQueuer`, `Queries` or `QueueManager`. Without a tracer, they do
+not trace. See the [tracer guide](../integrations/tracing.md).
 
 The adapter implementations (`LogfireTracing`, `SentryTracing`,
 `OpenTelemetryTracing`) still live under `pgqueuer.adapters.tracing.*`.

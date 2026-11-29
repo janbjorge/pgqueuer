@@ -64,7 +64,6 @@ class QueueManager:
         default_factory=dict,
     )
 
-    # Optional injected tracer; falls back to the global ``tracing.TRACER.tracer``.
     tracer: tracing.TracingProtocol | None = None
 
     # Per job.
@@ -675,8 +674,7 @@ class QueueManager:
 
         executor = self.entrypoint_registry[job.entrypoint]
 
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        trace_context = active_tracer.trace_process(job) if active_tracer else nullcontext()
+        trace_context = self.tracer.trace_process(job) if self.tracer else nullcontext()
         async with heartbeat.Heartbeat(job.id, heartbeat_timeout / 2, hbuff):
             ctx = self.get_context(job.id)
             try:

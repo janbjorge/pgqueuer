@@ -31,7 +31,6 @@ from pgqueuer.domain.types import (
     ScheduleId,
     SortOrder,
 )
-from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import NotifyCallback
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
@@ -177,12 +176,11 @@ class InMemoryQueries:
         normed = normalize_enqueue_params(
             entrypoint, payload, priority, execute_after, dedupe_key, headers
         )
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
+        if self.tracer:
             normed.headers = list(
                 merge_tracing_headers(
                     normed.headers,
-                    active_tracer.trace_publish(normed.entrypoint),
+                    self.tracer.trace_publish(normed.entrypoint),
                 )
             )
         result = self.job_table.insert(normed, on_conflict, utc_now())

@@ -106,10 +106,7 @@ A producer that only enqueues needs just the queries:
 Each `PgQueuer` and `Queries` uses the tracer you pass it, so different
 producers and consumers in one process can use different tracers.
 
-## Deprecated: `set_tracing_class()`
+## Without a tracer
 
-`set_tracing_class()` from `pgqueuer.ports.tracing` sets one global tracer for
-the whole process. It is deprecated, emits a `DeprecationWarning`, and will be
-removed in the next major release. It still works until then: a `PgQueuer` or
-`Queries` without a tracer of its own uses the global one. Replace it by
-passing `tracer=` as shown above.
+A `PgQueuer`, `Queries` or `QueueManager` without a tracer does not trace.
+There is no global tracer: `set_tracing_class()` and `TRACER` no longer exist.
