@@ -64,10 +64,6 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     return sqlstate.is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
 
 
-# PostgreSQL rejects a NOTIFY payload of this many bytes or more.
-NOTIFY_PAYLOAD_LIMIT = 8000
-
-
 def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
     """Serialize *event* as NOTIFY payloads that each hold as many of its ids as fit."""
     # Each id adds its JSON width and one comma. The first id of a payload has no comma.
@@ -76,7 +72,8 @@ def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
     size = base
     for job_id in event.ids:
         width = len(to_json(job_id)) + 1
-        if size + width >= NOTIFY_PAYLOAD_LIMIT:
+        # PostgreSQL rejects a NOTIFY payload of 8000 bytes or more.
+        if size + width >= 8000:
             batches.append([])
             size = base
         batches[-1].append(job_id)

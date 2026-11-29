@@ -68,10 +68,6 @@ class ThroughputGroup(NamedTuple):
     status: JOB_STATUS
 
 
-# Origin of the throughput buckets, as in build_throughput_timeseries_query.
-BUCKET_ORIGIN = datetime(2001, 1, 1, tzinfo=UTC)
-
-
 class TimeseriesGroup(NamedTuple):
     bucket: datetime
     entrypoint: QueueEntrypoint
@@ -276,13 +272,15 @@ class LogBook:
     ) -> list[models.ThroughputBucket]:
         self.aggregate()
         cutoff = utc_now() - last
+        # Origin of the throughput buckets, as in build_throughput_timeseries_query.
+        origin = datetime(2001, 1, 1, tzinfo=UTC)
         buckets: dict[TimeseriesGroup, int] = {}
         for row in self.statistics:
             if row.created <= cutoff:
                 continue
             group = TimeseriesGroup(
-                # Same as date_bin(bucket, created, BUCKET_ORIGIN) in the Postgres query.
-                BUCKET_ORIGIN + (row.created - BUCKET_ORIGIN) // bucket * bucket,
+                # Same as date_bin(bucket, created, origin) in the Postgres query.
+                origin + (row.created - origin) // bucket * bucket,
                 row.entrypoint,
                 row.status,
             )

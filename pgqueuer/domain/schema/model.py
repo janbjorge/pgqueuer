@@ -18,7 +18,9 @@ ColumnKind = Literal["plain", "serial", "identity"]
 
 SchemaObjectKind = Literal["table", "column", "index", "enum", "enum label", "function", "trigger"]
 
-TIMESTAMP = SqlType("timestamp with time zone")
+
+def timestamptz() -> SqlType:
+    return SqlType("timestamp with time zone")
 
 
 class ColumnRef(NamedTuple):

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from pgqueuer.domain.schema.model import (
-    TIMESTAMP,
     Table,
     UniqueConstraint,
     column,
+    timestamptz,
 )
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import ColumnName, SqlType, TableName
@@ -23,11 +23,11 @@ def schedules_table(settings: DBSettings) -> Table:
             column("id", "bigint", not_null=True, kind="serial", primary_key=True),
             column("expression", "text", not_null=True),
             column("entrypoint", "text", not_null=True),
-            column("heartbeat", TIMESTAMP, not_null=True, default="now()"),
-            column("created", TIMESTAMP, not_null=True, default="now()"),
-            column("updated", TIMESTAMP, not_null=True, default="now()"),
-            column("next_run", TIMESTAMP, not_null=True, default="now()"),
-            column("last_run", TIMESTAMP),
+            column("heartbeat", timestamptz(), not_null=True, default="now()"),
+            column("created", timestamptz(), not_null=True, default="now()"),
+            column("updated", timestamptz(), not_null=True, default="now()"),
+            column("next_run", timestamptz(), not_null=True, default="now()"),
+            column("last_run", timestamptz()),
             column("status", status, default=f"'queued'::{status}"),
         ),
     )

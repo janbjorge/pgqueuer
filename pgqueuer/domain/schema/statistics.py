@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pgqueuer.domain.schema.model import TIMESTAMP, Index, Table, column, index
+from pgqueuer.domain.schema.model import Index, Table, column, index, timestamptz
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import IndexName, SqlType, TableName
 
@@ -14,7 +14,7 @@ def statistics_table(settings: DBSettings) -> Table:
             column("id", "bigint", not_null=True, kind="serial", primary_key=True),
             column(
                 "created",
-                TIMESTAMP,
+                timestamptz(),
                 not_null=True,
                 # timezone() yields timestamp; assigning it shifts a non-UTC session.
                 default="date_trunc('sec'::text, now())",
@@ -33,9 +33,8 @@ def unique_count_name(settings: DBSettings) -> IndexName:
 
 # Columns of ``{statistics_table}_unique_count``: one row per bucket. Rows that collide
 # on it are one bucket split in two, so an upgrade folds them before it builds the index.
-UNIQUE_COUNT_KEY = (
-    "priority, date_trunc('sec'::text, timezone('UTC'::text, created)), status, entrypoint"
-)
+def unique_count_key() -> str:
+    return "priority, date_trunc('sec'::text, timezone('UTC'::text, created)), status, entrypoint"
 
 
 def statistics_indexes(settings: DBSettings) -> tuple[Index, ...]:
@@ -44,7 +43,7 @@ def statistics_indexes(settings: DBSettings) -> tuple[Index, ...]:
         index(
             unique_count_name(settings),
             stats,
-            f"USING btree ({UNIQUE_COUNT_KEY})",
+            f"USING btree ({unique_count_key()})",
             unique=True,
         ),
         # throughput_timeseries reads a recent window by ``created``.

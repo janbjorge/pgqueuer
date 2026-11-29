@@ -9,7 +9,7 @@ from pgqueuer.adapters.persistence import schema_ddl
 from pgqueuer.adapters.persistence.composer import ComposedQuery, SqlComposer
 from pgqueuer.adapters.persistence.dequeue import dequeue_limited_sql, dequeue_sql, due
 from pgqueuer.domain.schema.queue import dedupe_predicate
-from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY
+from pgqueuer.domain.schema.statistics import unique_count_key
 from pgqueuer.domain.settings import (
     DBSettings,
     Durability,
@@ -535,7 +535,7 @@ class QueryQueueBuilder:
         INSERT INTO {stats} (count, created, entrypoint, priority, status)
         SELECT count, created, entrypoint, priority, status
         FROM log_aggregation
-        ON CONFLICT ({UNIQUE_COUNT_KEY}) DO UPDATE SET
+        ON CONFLICT ({unique_count_key()}) DO UPDATE SET
             count = {stats}.count + EXCLUDED.count
         """
 
