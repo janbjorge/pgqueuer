@@ -7,7 +7,7 @@ Proposed
 ## Summary
 
 For the SQL that PgQueuer runs, we write each statement as fixed text with
-fixed `$n` placeholders, next to the code that runs it. Today the dequeue
+fixed `$n` placeholders, in a builder method in `qb.py`. Today the dequeue
 statement needs 677 lines and 9 classes for its assembly (ADR-0024). A
 statement with variants comes from one plain function for each variant family.
 We remove the generic composer. The SQL is then easy to find and to read. The
@@ -21,13 +21,12 @@ statement for each shape, because the number of variants doubles with each
 optional fragment. Today the dequeue has four variants. `dequeue.py` and
 `composer.py` in `pgqueuer/adapters/persistence/` assemble them in 677
 lines and 9 classes. A prototype with two plain functions renders the same 84
-texts in 342 lines, with no classes. Also, 53 of the 62 driver calls in
-`queries.py` take their SQL from a builder in another file.
+texts in 342 lines, with no classes.
 
 ## Decision
 
-A statement is fixed text with fixed `$n` placeholders, next to the code that
-runs it. A statement with variants comes from one plain function for each
+A statement is fixed text with fixed `$n` placeholders, in a builder method
+in `qb.py`. A statement with variants comes from one plain function for each
 variant family. The names of database objects come from `DBSettings`, so one
 configuration always gives the same text. PgQueuer has no generic composer.
 
@@ -50,12 +49,16 @@ We can use one dequeue statement for all four variants, with neutral values for
 the gates that are not configured. We did not choose it, because it decreased
 the jobs per second by 31.1% with 1 entrypoint and by 8.6% with 20 entrypoints.
 
+We can move each statement into the `Queries` method that runs it. We did not
+choose it, because a pilot with six schedule statements removed only 12 lines
+(#1210).
+
 ## Not covered by this ADR
 
 This record does not control the DDL that the schema engine renders (ADR-0016,
 ADR-0025). It does not set which statements get variants and which get one text
-with neutral values. It also does not control the order in which the builders
-move, the snapshot tests or the driver port.
+with neutral values. It also does not control the snapshot tests or the driver
+port.
 
 ## Revisit when
 
