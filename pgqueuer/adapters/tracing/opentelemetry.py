@@ -1,29 +1,29 @@
 from __future__ import annotations
 
+import functools
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import opentelemetry
-    import opentelemetry.context
-    import opentelemetry.propagate
-    import opentelemetry.semconv.trace
     import opentelemetry.trace
-
-try:
-    import opentelemetry
-    import opentelemetry.context
-    import opentelemetry.propagate
-    import opentelemetry.semconv.trace
-    import opentelemetry.trace
-
-    HAS_OTEL = True
-except ImportError:
-    HAS_OTEL = False
 
 from pgqueuer.domain.models import Job
 from pgqueuer.ports.tracing import TracingProtocol
+
+
+# The tracer calls this per publish and per job, and a failed import is slow.
+@functools.cache
+def has_otel() -> bool:
+    """Return True if Python can import the OpenTelemetry API and semantic conventions."""
+    try:
+        import opentelemetry.context
+        import opentelemetry.propagate
+        import opentelemetry.semconv.trace
+        import opentelemetry.trace  # noqa: F401 - the import is the check
+    except ImportError:
+        return False
+    return True
 
 
 class OpenTelemetryTracing(TracingProtocol):
@@ -75,8 +75,10 @@ class OpenTelemetryTracing(TracingProtocol):
         self._instrumentation_name = instrumentation_name
 
     def _get_tracer(self) -> opentelemetry.trace.Tracer | None:
-        if not HAS_OTEL:
+        if not has_otel():
             return None
+        import opentelemetry.trace
+
         if self._tracer_arg is not None:
             return self._tracer_arg
         return opentelemetry.trace.get_tracer(self._instrumentation_name)
@@ -96,6 +98,10 @@ class OpenTelemetryTracing(TracingProtocol):
             for _ in entrypoints:
                 yield {}
             return
+
+        import opentelemetry.propagate
+        import opentelemetry.semconv.trace
+        import opentelemetry.trace
 
         if len(entrypoints) == 1:
             # Single-message path — send span IS the creation context.
@@ -171,6 +177,11 @@ class OpenTelemetryTracing(TracingProtocol):
         if not otel_headers:
             yield
             return
+
+        import opentelemetry.context
+        import opentelemetry.propagate
+        import opentelemetry.semconv.trace
+        import opentelemetry.trace
 
         ctx = opentelemetry.propagate.extract(otel_headers)
         token = opentelemetry.context.attach(ctx)

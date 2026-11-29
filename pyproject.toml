@@ -184,6 +184,7 @@ extend-immutable-calls = [
 "pgqueuer/adapters/connections.py" = ["PLC0415"]
 "pgqueuer/adapters/drivers/asyncpg.py" = ["PLC0415"]
 "pgqueuer/adapters/drivers/psycopg.py" = ["PLC0415"]
+"pgqueuer/adapters/tracing/**" = ["PLC0415"]
 # Re-export modules use "import X as X" (PEP 484); PLC0414 calls that a useless alias.
 "pgqueuer/{applications,db,errors,executors,factories,models,qm,queries,sm,types,web}.py" = ["PLC0414"]
 "pgqueuer/adapters/persistence/qb.py" = ["PLC0414"]

@@ -1,33 +1,34 @@
 from __future__ import annotations
 
+import functools
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import logfire
-    import logfire.propagate
-
-try:
-    import logfire
-    import logfire.propagate
-
-    HAS_LOGFIRE = True
-except ImportError:
-    HAS_LOGFIRE = False
 
 from pgqueuer.domain.models import Job
 from pgqueuer.ports.tracing import TracingProtocol
 
 
+# The tracer calls this per publish and per job, and a failed import is slow.
+@functools.cache
+def has_logfire() -> bool:
+    """Return True if Python can import the Logfire SDK."""
+    try:
+        import logfire.propagate  # noqa: F401 - the import is the check
+    except ImportError:
+        return False
+    return True
+
+
 class LogfireTracing(TracingProtocol):
     def trace_publish(self, entrypoints: list[str]) -> Generator[dict[str, object], None, None]:
-        if not HAS_LOGFIRE:
+        if not has_logfire():
             # One header per entrypoint: merge_tracing_headers zips against
             # the entrypoint list with strict=True.
             for _ in entrypoints:
                 yield {}
             return
+
+        import logfire.propagate
 
         with logfire.span("Enqueue"):
             for entrypoint in entrypoints:
@@ -37,13 +38,15 @@ class LogfireTracing(TracingProtocol):
     @asynccontextmanager
     async def trace_process(self, job: Job) -> AsyncIterator[None]:
         """Wrap consumer processing of *job* in a Logfire span when SDK + headers present."""
-        if not HAS_LOGFIRE or job.headers is None:
+        if not has_logfire() or job.headers is None:
             yield
             return
 
         if not (log_fire_headers := job.logfire_headers()):
             yield
             return
+
+        import logfire.propagate
 
         with (
             logfire.propagate.attach_context(log_fire_headers),
