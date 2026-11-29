@@ -13,7 +13,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from pgqueuer.domain.types import Channel
 
-_IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
+
+def identifier_pattern() -> str:
+    return r"[A-Za-z_][A-Za-z0-9_]*"
+
 
 # Object names are interpolated into SQL unquoted (schema DDL, TRUNCATE,
 # INSERT/SELECT), so every one is constrained to identifier characters before
@@ -21,15 +24,20 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 # DDL folds them, and the catalog lookups compare them as string literals.
 # Prefix is prepended to the default names, so it may be empty.
 IdentifierPrefix: TypeAlias = Annotated[
-    str, StringConstraints(pattern=rf"^({_IDENT})?$", to_lower=True)
+    str, StringConstraints(pattern=rf"^({identifier_pattern()})?$", to_lower=True)
 ]
 # Rendered both as an unquoted identifier (folds to lowercase) and as a nspname
 # string literal (does not fold); normalize so both agree.
-SchemaName: TypeAlias = Annotated[str, StringConstraints(pattern=rf"^{_IDENT}$", to_lower=True)]
+SchemaName: TypeAlias = Annotated[
+    str, StringConstraints(pattern=rf"^{identifier_pattern()}$", to_lower=True)
+]
 # Dots pass the pattern only so DBSettings can reject a schema-qualified name
 # with a message that points at db_schema (#1134).
 ObjectName: TypeAlias = Annotated[
-    str, StringConstraints(pattern=rf"^{_IDENT}(\.{_IDENT})*$", to_lower=True)
+    str,
+    StringConstraints(
+        pattern=rf"^{identifier_pattern()}(\.{identifier_pattern()})*$", to_lower=True
+    ),
 ]
 # A NOTIFY channel goes into SQL as a string literal and asyncpg quotes it for
 # LISTEN, so dashes and dots work there; quotes, spaces and semicolons do not.

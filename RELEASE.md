@@ -24,6 +24,9 @@
   arguments are unchanged.
 - Internal: `statement()` writes the final SELECT itself, and `dequeue.FINAL` no longer
   exists. The SQL does not change.
+- Internal: module constants in the in-memory adapter, persistence and schema code become
+  functions or the `SqlState` enum: `timestamptz()`, `unique_count_key()`,
+  `identifier_pattern()` and `SqlState`. The SQL and DDL do not change.
 
 ---
 

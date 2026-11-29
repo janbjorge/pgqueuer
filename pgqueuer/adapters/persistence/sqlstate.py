@@ -7,10 +7,14 @@ follows the same convention.
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from pgqueuer.ports.driver import ConstraintNamed, DiagnosticError, SqlStateError
 
-UNIQUE_VIOLATION = "23505"
-DEADLOCK_DETECTED = "40P01"
+
+class SqlState(StrEnum):
+    UNIQUE_VIOLATION = "23505"
+    DEADLOCK_DETECTED = "40P01"
 
 
 def code_of(exc: BaseException) -> str | None:
@@ -36,8 +40,8 @@ def constraint_of(exc: BaseException) -> str | None:
 
 
 def is_unique_violation(exc: BaseException) -> bool:
-    return code_of(exc) == UNIQUE_VIOLATION
+    return code_of(exc) == SqlState.UNIQUE_VIOLATION
 
 
 def is_deadlock_detected(exc: BaseException) -> bool:
-    return code_of(exc) == DEADLOCK_DETECTED
+    return code_of(exc) == SqlState.DEADLOCK_DETECTED

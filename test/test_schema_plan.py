@@ -12,7 +12,7 @@ from pgqueuer.adapters.persistence.schema_plan import plan, rebuild_name
 from pgqueuer.domain.errors import SchemaDriftError
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.schema.model import Column, EnumType, Index, Plan, Schema
-from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY
+from pgqueuer.domain.schema.statistics import unique_count_key
 from pgqueuer.domain.settings import DBSettings, Durability
 from pgqueuer.domain.types import (
     ColumnName,
@@ -24,7 +24,9 @@ from pgqueuer.domain.types import (
     TypeName,
 )
 
-EMPTY = Schema(enums=(), tables=(), indexes=(), functions=(), triggers=())
+
+def empty_schema() -> Schema:
+    return Schema(enums=(), tables=(), indexes=(), functions=(), triggers=())
 
 
 def without_table(schema: Schema, name: str) -> Schema:
@@ -58,7 +60,7 @@ def test_converged_schema_plans_nothing() -> None:
 def test_empty_database_plans_every_object() -> None:
     settings = DBSettings()
     schema = target(settings)
-    statements = plan(EMPTY, schema, settings).statements
+    statements = plan(empty_schema(), schema, settings).statements
 
     assert sum(one.startswith("CREATE TYPE") for one in statements) == len(schema.enums)
     assert sum("CREATE TABLE" in one for one in statements) == len(schema.tables)
@@ -69,7 +71,7 @@ def test_empty_database_plans_every_object() -> None:
 
 def test_objects_are_created_in_dependency_order() -> None:
     settings = DBSettings()
-    statements = plan(EMPTY, target(settings), settings).statements
+    statements = plan(empty_schema(), target(settings), settings).statements
     kinds = [one.split(" (")[0].split("\n")[0] for one in statements]
 
     def first(prefix: str) -> int:
@@ -82,7 +84,7 @@ def test_objects_are_created_in_dependency_order() -> None:
 
 def test_absent_schema_is_created_only_when_configured() -> None:
     scoped = DBSettings(db_schema="billing")
-    absent = dataclasses.replace(EMPTY, namespace_exists=False)
+    absent = dataclasses.replace(empty_schema(), namespace_exists=False)
     assert plan(absent, target(scoped), scoped).statements[0] == (
         "CREATE SCHEMA IF NOT EXISTS billing;"
     )
@@ -163,7 +165,7 @@ def test_a_database_missing_objects_is_only_ever_added_to() -> None:
     settings = DBSettings()
     schema = target(settings)
     databases = (
-        EMPTY,
+        empty_schema(),
         without_table(schema, settings.queue_table_log),
     )
 
@@ -544,7 +546,7 @@ def test_a_missing_statistics_index_on_an_existing_table_folds_first() -> None:
     assert plan(without_index(schema, name), schema, settings).statements == (
         collapse_statistics(settings),
         f"CREATE UNIQUE INDEX {name} ON {settings.statistics_table} "
-        f"USING btree ({UNIQUE_COUNT_KEY});",
+        f"USING btree ({unique_count_key()});",
     )
 
 

@@ -17,7 +17,7 @@ from pgqueuer.domain.schema.model import (
     Table,
     Trigger,
 )
-from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY, unique_count_name
+from pgqueuer.domain.schema.statistics import unique_count_key, unique_count_name
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import IndexName, TableName
 
@@ -291,7 +291,7 @@ def collapse_statistics(settings: DBSettings) -> str:
            sum(count) OVER bucket AS total,
            row_number() OVER (bucket ORDER BY id) AS position
     FROM {stats}
-    WINDOW bucket AS (PARTITION BY {UNIQUE_COUNT_KEY})
+    WINDOW bucket AS (PARTITION BY {unique_count_key()})
 ), merged AS (
     UPDATE {stats} AS kept SET count = ranked.total
     FROM ranked

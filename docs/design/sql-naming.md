@@ -81,7 +81,7 @@ and everything inside a `DO` block, which cannot take parameters.
 Some statements must repeat what the declaration owns. Enqueue's `ON
 CONFLICT` restates the dedupe index predicate and reads it from
 `queue.dedupe_predicate`; the statistics bucket fold reads
-`statistics.UNIQUE_COUNT_KEY`. Several places still restate by hand: the
+`statistics.unique_count_key`. Several places still restate by hand: the
 log aggregation and schedules `ON CONFLICT` targets, the fallback
 startup checks for custom repositories in `QueueManager.verify_structure`
 and `SchedulerManager.run`, `pgq verify --expect absent`, the slot index name in `Queries.dequeue`, the offline

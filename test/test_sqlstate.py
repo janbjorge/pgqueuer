@@ -20,8 +20,13 @@ from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.models import Job
 from pgqueuer.queries import EntrypointExecutionParameter
 
-SLOT_INDEX = f"{DBSettings().queue_table}_picked_slot_idx"
-OTHER_INDEX = f"{DBSettings().queue_table}_unique_dedupe_key"
+
+def slot_index() -> str:
+    return f"{DBSettings().queue_table}_picked_slot_idx"
+
+
+def other_index() -> str:
+    return f"{DBSettings().queue_table}_unique_dedupe_key"
 
 
 class AsyncpgNamedUnique(asyncpg.UniqueViolationError):
@@ -38,7 +43,7 @@ class ConstraintDiag:
 class PsycopgNamedUnique(Exception):  # noqa: N818 - stands in for a driver error
     """psycopg exposes the constraint on ``diag``, which is not settable on the real error."""
 
-    sqlstate = sqlstate.UNIQUE_VIOLATION
+    sqlstate = sqlstate.SqlState.UNIQUE_VIOLATION
 
     def __init__(self, constraint_name: str | None) -> None:
         super().__init__()
@@ -48,10 +53,10 @@ class PsycopgNamedUnique(Exception):  # noqa: N818 - stands in for a driver erro
 @pytest.mark.parametrize(
     "exc, expected",
     (
-        (asyncpg.UniqueViolationError(), sqlstate.UNIQUE_VIOLATION),
-        (asyncpg.DeadlockDetectedError(), sqlstate.DEADLOCK_DETECTED),
-        (psycopg.errors.UniqueViolation(), sqlstate.UNIQUE_VIOLATION),
-        (psycopg.errors.DeadlockDetected(), sqlstate.DEADLOCK_DETECTED),
+        (asyncpg.UniqueViolationError(), sqlstate.SqlState.UNIQUE_VIOLATION),
+        (asyncpg.DeadlockDetectedError(), sqlstate.SqlState.DEADLOCK_DETECTED),
+        (psycopg.errors.UniqueViolation(), sqlstate.SqlState.UNIQUE_VIOLATION),
+        (psycopg.errors.DeadlockDetected(), sqlstate.SqlState.DEADLOCK_DETECTED),
     ),
 )
 def test_code_of_reads_the_sqlstate_both_drivers_carry(
@@ -77,8 +82,8 @@ def test_code_of_ignores_a_sqlstate_that_is_not_a_string() -> None:
 @pytest.mark.parametrize(
     "exc, expected",
     (
-        (AsyncpgNamedUnique(SLOT_INDEX), SLOT_INDEX),
-        (PsycopgNamedUnique(SLOT_INDEX), SLOT_INDEX),
+        (AsyncpgNamedUnique(slot_index()), slot_index()),
+        (PsycopgNamedUnique(slot_index()), slot_index()),
         (AsyncpgNamedUnique(None), None),
         (PsycopgNamedUnique(None), None),
         (asyncpg.UniqueViolationError(), None),
@@ -95,12 +100,12 @@ def test_constraint_of_reads_the_name_both_drivers_carry(
 @pytest.mark.parametrize(
     "exc, lost",
     (
-        (AsyncpgNamedUnique(SLOT_INDEX), True),
-        (PsycopgNamedUnique(SLOT_INDEX), True),
+        (AsyncpgNamedUnique(slot_index()), True),
+        (PsycopgNamedUnique(slot_index()), True),
         (asyncpg.DeadlockDetectedError(), True),
         (psycopg.errors.DeadlockDetected(), True),
-        (AsyncpgNamedUnique(OTHER_INDEX), False),
-        (PsycopgNamedUnique(OTHER_INDEX), False),
+        (AsyncpgNamedUnique(other_index()), False),
+        (PsycopgNamedUnique(other_index()), False),
         (asyncpg.UniqueViolationError(), False),
         (psycopg.errors.UniqueViolation(), False),
         (asyncpg.SerializationError(), False),
@@ -112,7 +117,7 @@ def test_lost_capacity_slot_race_matches_only_the_slot_index(
     exc: Exception,
     lost: bool,
 ) -> None:
-    assert lost_capacity_slot_race(exc, SLOT_INDEX) is lost
+    assert lost_capacity_slot_race(exc, slot_index()) is lost
 
 
 class FetchBoom:
@@ -134,16 +139,16 @@ async def dequeue_jobs(driver: object) -> list[Job]:
 
 
 async def test_dequeue_returns_empty_on_slot_unique_violation() -> None:
-    assert await dequeue_jobs(FetchBoom(AsyncpgNamedUnique(SLOT_INDEX))) == []
-    assert await dequeue_jobs(FetchBoom(PsycopgNamedUnique(SLOT_INDEX))) == []
+    assert await dequeue_jobs(FetchBoom(AsyncpgNamedUnique(slot_index()))) == []
+    assert await dequeue_jobs(FetchBoom(PsycopgNamedUnique(slot_index()))) == []
     assert await dequeue_jobs(FetchBoom(asyncpg.DeadlockDetectedError())) == []
 
 
 async def test_dequeue_reraises_unrelated_unique_violation() -> None:
     with pytest.raises(asyncpg.UniqueViolationError):
-        await dequeue_jobs(FetchBoom(AsyncpgNamedUnique(OTHER_INDEX)))
+        await dequeue_jobs(FetchBoom(AsyncpgNamedUnique(other_index())))
     with pytest.raises(PsycopgNamedUnique):
-        await dequeue_jobs(FetchBoom(PsycopgNamedUnique(OTHER_INDEX)))
+        await dequeue_jobs(FetchBoom(PsycopgNamedUnique(other_index())))
     with pytest.raises(asyncpg.UniqueViolationError):
         await dequeue_jobs(FetchBoom(asyncpg.UniqueViolationError()))
 

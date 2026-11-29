@@ -11,7 +11,7 @@ from pgqueuer.adapters.persistence.query_helpers import (
     NormedEnqueueParam,
     reject_repeated_dedupe_keys,
 )
-from pgqueuer.adapters.persistence.sqlstate import UNIQUE_VIOLATION
+from pgqueuer.adapters.persistence.sqlstate import SqlState
 from pgqueuer.domain import errors, models
 from pgqueuer.domain.types import (
     JOB_STATUS,
@@ -35,7 +35,7 @@ class UniqueViolation(Exception):  # noqa: N818 - mirrors psycopg.errors.UniqueV
 
     def __init__(self, constraint_name: str) -> None:
         super().__init__(f'duplicate key value violates unique constraint "{constraint_name}"')
-        self.sqlstate = UNIQUE_VIOLATION
+        self.sqlstate = SqlState.UNIQUE_VIOLATION
         self.constraint_name = constraint_name
 
 
