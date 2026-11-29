@@ -15,9 +15,8 @@ import asyncpg
 import typer
 from tabulate import tabulate
 
-from pgqueuer.adapters.persistence.composer import ComposedQuery
 from pgqueuer.adapters.persistence.qb import QueryQueueBuilder
-from pgqueuer.adapters.persistence.query_helpers import cell
+from pgqueuer.adapters.persistence.query_helpers import ComposedQuery, cell
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 

@@ -267,7 +267,7 @@ comment="""
 """
 ```
 
-When surrounding indentation would leak into the string, normalize with `textwrap.dedent` (or accept dedent at the consuming end, as `SqlComposer.cte` does for its `comment` parameter). Joining *dynamic* parts (`", ".join(items)`) is fine — the rule is about literals.
+When surrounding indentation would leak into the string, normalize with `textwrap.dedent` (or accept dedent at the consuming end, as `block` in `dequeue.py` does for each CTE). Joining *dynamic* parts (`", ".join(items)`) is fine — the rule is about literals.
 
 ### SQL Style
 

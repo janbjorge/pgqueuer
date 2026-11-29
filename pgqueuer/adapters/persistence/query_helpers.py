@@ -10,6 +10,14 @@ from pgqueuer.domain.types import JobId
 T = TypeVar("T")
 
 
+@dataclass(frozen=True)
+class ComposedQuery:
+    """A rendered statement paired with its positional arguments."""
+
+    sql: str
+    args: tuple[object, ...]
+
+
 @dataclass
 class NormedEnqueueParam:
     priority: list[int]

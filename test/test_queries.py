@@ -1043,6 +1043,45 @@ async def test_log_statistics(
     assert sum(x.count for x in stats) == 3 * N
 
 
+@pytest.mark.parametrize(
+    ("limit", "last", "expected"),
+    [
+        (None, None, ["old", "recent_3", "recent_2", "recent_1"]),
+        (2, None, ["old", "recent_3"]),
+        (None, timedelta(hours=1), ["recent_3", "recent_2", "recent_1"]),
+        (2, timedelta(hours=1), ["recent_3", "recent_2"]),
+    ],
+)
+async def test_log_statistics_window_and_cap(
+    apgdriver: db.Driver,
+    limit: int | None,
+    last: timedelta | None,
+    expected: list[str],
+) -> None:
+    """Rows older than *last* drop out before *limit* caps the rest, highest id first."""
+    q = queries.Queries(apgdriver)
+    # Inserted last, the old row comes first in id order; only the window can skip it.
+    for entrypoint, age in (
+        ("recent_1", timedelta(0)),
+        ("recent_2", timedelta(0)),
+        ("recent_3", timedelta(0)),
+        ("old", timedelta(hours=2)),
+    ):
+        await apgdriver.execute(
+            f"""
+            INSERT INTO {q.qbq.qualified.statistics_table}
+                (created, count, priority, status, entrypoint)
+            VALUES (NOW() - $1::interval, 1, 0, 'successful', $2)
+            """,
+            age,
+            entrypoint,
+        )
+
+    stats = await q.log_statistics(limit=limit, last=last)
+
+    assert [x.entrypoint for x in stats] == expected
+
+
 async def _unaggregated_count(q: queries.Queries) -> int:
     rows = await q.driver.fetch(q.qbq.build_unaggregated_log_count_query())
     return cell(rows[0], "unaggregated", int)

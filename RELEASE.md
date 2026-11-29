@@ -22,6 +22,10 @@
   `composer.QueryTemplate` and `composer.TemplateComposer` are removed.
   `QueryQueueBuilder.dequeue_templates` is now `dequeue_texts`. SQL and
   arguments are unchanged.
+- Internal: `QueryQueueBuilder.build_log_statistics_query`, reachable through
+  `Queries.qbq`, returns one statement for every filter. Its rows are
+  unchanged. `pgqueuer.adapters.persistence.composer` is removed;
+  `ComposedQuery` now lives in `query_helpers` and `block` in `dequeue`.
 - Internal: `statement()` writes the final SELECT itself, and `dequeue.FINAL` no longer
   exists. The SQL does not change.
 - Internal: module constants in the in-memory adapter, persistence and schema code become

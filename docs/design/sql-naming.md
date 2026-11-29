@@ -69,7 +69,7 @@ with an error. Set `db_schema` to that schema.
 ## Identifiers and values
 
 Runtime values (ids, entrypoints, limits, payloads, intervals) are always
-bound, through `SqlComposer.bind` or a fixed placeholder list; catalog
+bound to fixed `$n` placeholders in the statement text; catalog
 lookups bind their name lists too. What is interpolated comes from
 settings, from the declaration, or from a closed `Literal` such as the
 sort order. That includes object names used as string literals, in
@@ -112,8 +112,8 @@ separated only by `search_path`.
 dashboard queries under `db_schema` and a prefix, and checks the channel
 stays unqualified. `test_schema_render.py` and `test_schema_model.py`
 check qualification and prefixes on rendered and declared names.
-`test_composer.py` and `test_dequeue_shapes.py` cover placeholder
-numbering, and `test_cli_sql.py` the offline SQL.
+`test_statement_snapshots.py` and `test_dequeue_shapes.py` cover
+placeholder numbering, and `test_cli_sql.py` the offline SQL.
 
 ## Known gaps
 
