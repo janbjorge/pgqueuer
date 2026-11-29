@@ -8,8 +8,9 @@ from datetime import timedelta
 
 import croniter
 
-from pgqueuer.core import executors, logconfig, tm
+from pgqueuer.core import executors, tm
 from pgqueuer.domain import models, types
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.domain.types import ScheduleId
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.repository import SchemaVerifier
@@ -154,7 +155,8 @@ class SchedulerManager:
         schedule: models.Schedule,
     ) -> None:
         """Run *executor* against *schedule*; always release the schedule back to queued."""
-        logconfig.logger.debug(
+        logger = get_logger()
+        logger.debug(
             "Dispatching entrypoint/expression: %s/%s",
             schedule.entrypoint,
             schedule.expression,
@@ -165,13 +167,13 @@ class SchedulerManager:
         try:
             await executor.execute(schedule, context)
         except Exception:
-            logconfig.logger.exception(
+            logger.exception(
                 "Exception while processing entrypoint/expression: %s/%s",
                 schedule.entrypoint,
                 schedule.expression,
             )
         else:
-            logconfig.logger.debug(
+            logger.debug(
                 "Dispatching entrypoint/expression: %s/%s - successful",
                 schedule.entrypoint,
                 schedule.expression,
@@ -194,7 +196,8 @@ class SchedulerManager:
                         set(self.active_heartbeat_ids),
                     )
                 except Exception:
-                    logconfig.logger.exception("Failed to update schedule heartbeat")
+                    logger = get_logger()
+                    logger.exception("Failed to update schedule heartbeat")
             with suppress(TimeoutError):
                 async with asyncio.timeout(1.0):
                     await finished.wait()

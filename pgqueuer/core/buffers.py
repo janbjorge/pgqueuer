@@ -9,8 +9,8 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Generic, Protocol, Self, TypeAlias, TypeVar
 
-from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
+from pgqueuer.domain.logger import get_logger
 
 T = TypeVar("T")
 
@@ -64,7 +64,8 @@ class TimedOverflowBuffer(Generic[T]):
         try:
             await self.flush_items(items)
         except Exception:
-            logconfig.logger.exception("Flush failed, requeuing %d items", len(items))
+            logger = get_logger()
+            logger.exception("Flush failed, requeuing %d items", len(items))
             for item in items:
                 self.events.put_nowait(item)
 
@@ -84,7 +85,8 @@ class TimedOverflowBuffer(Generic[T]):
             try:
                 await self.flush_items(items)
             except Exception:  # noqa: BLE001 - best-effort flush at shutdown; items are requeued
-                logconfig.logger.warning("Shutdown flush failed, %d items remaining", len(items))
+                logger = get_logger()
+                logger.warning("Shutdown flush failed, %d items remaining", len(items))
                 for item in items:
                     self.events.put_nowait(item)
                 await asyncio.sleep(0)

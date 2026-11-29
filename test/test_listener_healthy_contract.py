@@ -9,8 +9,8 @@ from datetime import timedelta
 import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
-from pgqueuer.core import logconfig
 from pgqueuer.domain.errors import FailingListenerError
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.domain.models import HealthCheckEvent, utc_now
 from pgqueuer.domain.types import HealthCheckId
 from pgqueuer.ports.driver import NotifyCallback
@@ -33,9 +33,9 @@ class ErrorRecords(logging.Handler):
 @pytest.fixture
 def error_records() -> Iterator[ErrorRecords]:
     handler = ErrorRecords()
-    logconfig.logger.addHandler(handler)
+    get_logger().addHandler(handler)
     yield handler
-    logconfig.logger.removeHandler(handler)
+    get_logger().removeHandler(handler)
 
 
 async def test_listener_healthy_raises_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:

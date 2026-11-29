@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import AsyncGenerator
 from typing import Self, TypeVar
 
-from pgqueuer.core import logconfig
+from pgqueuer.domain.logger import get_logger
 
 T = TypeVar("T")
 
@@ -53,7 +53,8 @@ class TaskManager:
     def log_unhandled_exception(self, task: asyncio.Task[object]) -> None:
         """Log non-cancellation exceptions raised by a finished task."""
         if not task.cancelled() and (exception := task.exception()):
-            logconfig.logger.error(
+            logger = get_logger()
+            logger.error(
                 "Unhandled exception in task: %s",
                 task,
                 exc_info=exception,

@@ -299,7 +299,7 @@ The grandfathered `tracing.TRACER` is the sole legacy exception; add no more, an
 
 - Custom exceptions inherit from `PgqException` (in `pgqueuer/domain/errors.py`)
 - Hierarchy: `PgqException > RetryException > RetryRequested`; also `DuplicateJobError`, `FailingListenerError`, `SchemaDriftError`
-- Use `logconfig.logger.exception(...)` for logging errors in job dispatch
+- In job dispatch, bind `logger = get_logger()` (from `pgqueuer.domain.logger`) and log errors with `logger.exception(...)`. Ruff checks log calls only on a named logger.
 - Use `contextlib.suppress(...)` for non-critical errors
 - **Every resource is cleaned up by a context manager.** A `finally` block is the last resort, used only where no context manager can express the cleanup.
 - Use `pytest.raises` in tests for expected exceptions

@@ -32,6 +32,9 @@
   responses do not change.
 - Internal: `pgqueuer.adapters.cli.cli.create_app()` builds the `pgq` Typer app, and the
   module attribute `app` no longer exists. Commands and their output do not change.
+- Internal: `pgqueuer.core.logconfig.logger` no longer exists. Use
+  `pgqueuer.domain.logger.get_logger()`. The `pgqueuer` logger now appears on first use, not at
+  import. A `logging.config.dictConfig` call after `import pgqueuer` no longer disables it.
 
 ---
 

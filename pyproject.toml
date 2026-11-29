@@ -123,8 +123,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["ALL"]
-# Lets BLE001 accept catch-alls that log the traceback through our logger.
-logger-objects = ["pgqueuer.core.logconfig.logger"]
 # The dashboard shows an en dash for missing values.
 allowed-confusables = ["–"]
 ignore = [

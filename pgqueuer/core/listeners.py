@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import assert_never
 
-from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback
 from pgqueuer.ports.repository import NotificationListener
@@ -82,20 +82,17 @@ async def initialize_notice_event_listener(
     """
 
     def _process_payload(payload: str | bytes | bytearray) -> None:
+        logger = get_logger()
         try:
             parsed = models.AnyEvent.model_validate_json(payload)
         except Exception as exc:  # noqa: BLE001 - logged; a bad event must not stop the listener
-            logconfig.logger.critical(
-                "Error parsing notification payload: %s", payload, exc_info=exc
-            )
+            logger.critical("Error parsing notification payload: %s", payload, exc_info=exc)
             return
 
         try:
             event_handler(parsed)
         except Exception as exc:  # noqa: BLE001 - logged; a bad event must not stop the listener
-            logconfig.logger.critical(
-                "Error while handling parsed event: %s", payload, exc_info=exc
-            )
+            logger.critical("Error while handling parsed event: %s", payload, exc_info=exc)
 
     await connection.add_listener(channel, _process_payload)
     return _process_payload

@@ -8,8 +8,9 @@ from datetime import timedelta
 from typing import Protocol, TypeAlias, runtime_checkable
 
 from pgqueuer.adapters.cli import factories
-from pgqueuer.core import applications, buffers, logconfig, qm, sm, tm
+from pgqueuer.core import applications, buffers, qm, sm, tm
 from pgqueuer.domain import types
+from pgqueuer.domain.logger import get_logger
 
 Manager: TypeAlias = qm.QueueManager | sm.SchedulerManager | applications.PgQueuer
 ManagerFactory: TypeAlias = Callable[[], object]
@@ -34,9 +35,10 @@ def setup_shutdown_handlers(manager: object, shutdown: asyncio.Event) -> Manager
 @contextmanager
 def setup_signal_handlers(shutdown: asyncio.Event) -> Iterator[None]:
     """Set *shutdown* on SIGINT/SIGTERM until exit. Do nothing where async signals fail."""
+    logger = get_logger()
 
     def set_shutdown(signum: int) -> None:
-        logconfig.logger.info("Signal %d received, shutting down.", signum)
+        logger.info("Signal %d received, shutting down.", signum)
         # The default action handles the next signal, so a second signal stops the process.
         loop.remove_signal_handler(signum)
         shutdown.set()
@@ -49,7 +51,7 @@ def setup_signal_handlers(shutdown: asyncio.Event) -> Iterator[None]:
             loop.add_signal_handler(signal.SIGTERM, set_shutdown, signal.SIGTERM)
             handlers.callback(loop.remove_signal_handler, signal.SIGTERM)
         except NotImplementedError:
-            logconfig.logger.warning(
+            logger.warning(
                 "Async signal handlers are not supported on this platform; "
                 "KeyboardInterrupt will still stop the worker."
             )
@@ -141,7 +143,8 @@ async def runit(
             if not restart_on_failure:
                 raise
             failed = True
-            logconfig.logger.exception(
+            logger = get_logger()
+            logger.exception(
                 "Error during instance execution.",
                 exc_info=exc,
             )
@@ -207,7 +210,8 @@ async def run_manager(
 
     Raises NotImplementedError if *manager* is not a recognised manager class.
     """
-    logconfig.logger.debug("Running: %s", type(manager).__name__)
+    logger = get_logger()
+    logger.debug("Running: %s", type(manager).__name__)
     if isinstance(manager, qm.QueueManager):
         await manager.run(
             dequeue_timeout=dequeue_timeout,
@@ -237,11 +241,12 @@ async def await_shutdown_or_timeout(
     restart_delay: timedelta,
 ) -> None:
     """Wait for *shutdown* or up to *restart_delay*, whichever comes first."""
-    logconfig.logger.info("Waiting %r before restarting.", restart_delay)
+    logger = get_logger()
+    logger.info("Waiting %r before restarting.", restart_delay)
 
     with suppress(TimeoutError):
         async with asyncio.timeout(restart_delay.total_seconds()):
             await shutdown.wait()
 
     if not shutdown.is_set():
-        logconfig.logger.info("Attempting to restart...")
+        logger.info("Attempting to restart...")

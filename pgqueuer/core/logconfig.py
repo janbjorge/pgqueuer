@@ -7,7 +7,6 @@ import logging.config
 import sys
 from datetime import datetime
 from enum import Enum
-from typing import Final
 
 
 class LogLevel(Enum):
@@ -80,7 +79,3 @@ def setup_fancy_logger(level: LogLevel) -> None:
             },
         }
     )
-
-
-logger: Final = logging.getLogger("pgqueuer")
-logger.addHandler(logging.NullHandler())

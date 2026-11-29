@@ -17,10 +17,10 @@ from pgqueuer.core import (
     executors,
     heartbeat,
     listeners,
-    logconfig,
     tm,
 )
 from pgqueuer.domain import errors, models, types
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.ports import RepositoryPort, tracing
 from pgqueuer.ports.repository import EntrypointExecutionParameter, SchemaVerifier
 
@@ -132,11 +132,12 @@ class QueueManager:
             try:
                 await self.listener_healthy(timeout=interval)
             except Exception:
+                logger = get_logger()
                 misses += 1
                 if misses < max_misses:
                     # One late or dropped NOTIFY is not a dead listener; the miss
                     # already waited *interval*, so probe again right away.
-                    logconfig.logger.warning(
+                    logger.warning(
                         "Listener health probe %d/%d failed; retrying.",
                         misses,
                         max_misses,
@@ -144,7 +145,7 @@ class QueueManager:
                     )
                     continue
                 # Without shutdown_on_listener_failure nothing reads this task's exception.
-                logconfig.logger.exception(
+                logger.exception(
                     "Listener health check failed: NOTIFY wake-ups and job cancellations "
                     "no longer reach this worker. Unless shutdown_on_listener_failure is set, "
                     "it keeps running and only polls every dequeue timeout: restart it."
@@ -574,7 +575,8 @@ class QueueManager:
                     poll_failures += 1
                     if poll_failures >= 3:
                         raise
-                    logconfig.logger.warning("Poll %d/3 failed.", poll_failures, exc_info=True)
+                    logger = get_logger()
+                    logger.warning("Poll %d/3 failed.", poll_failures, exc_info=True)
                     timeout = min(dequeue_timeout, timedelta(seconds=poll_failures))
                 else:
                     poll_failures = 0
@@ -608,7 +610,8 @@ class QueueManager:
         jbuff: buffers.JobStatusLogBuffer,
     ) -> None:
         """Log *exc* and record *job* as failed, honouring the entrypoint's on_failure."""
-        logconfig.logger.exception(
+        logger = get_logger()
+        logger.exception(
             "Exception while processing entrypoint/job-id: %s/%s",
             job.entrypoint,
             job.id,
@@ -644,7 +647,8 @@ class QueueManager:
             try:
                 await self.queries.retry_job(job, delay, traceback_record)
             except Exception:
-                logconfig.logger.exception(
+                logger = get_logger()
+                logger.exception(
                     "Retry write failed for entrypoint/job-id: %s/%s",
                     job.entrypoint,
                     job.id,
@@ -667,7 +671,8 @@ class QueueManager:
         heartbeat_timeout: timedelta,
     ) -> None:
         """Run *job*'s executor, route retries/cancels/failures, log final status."""
-        logconfig.logger.debug(
+        logger = get_logger()
+        logger.debug(
             "Dispatching entrypoint/id: %s/%s",
             job.entrypoint,
             job.id,
@@ -695,7 +700,7 @@ class QueueManager:
                     # The worker saw a cancel, so a retry must not run the job again.
                     await jbuff.add((job, "canceled", None))
                     return
-                logconfig.logger.info(
+                logger.info(
                     "Retry requested for entrypoint/job-id: %s/%s (attempt=%d, delay=%s)",
                     job.entrypoint,
                     job.id,
@@ -727,7 +732,7 @@ class QueueManager:
                     else:
                         await self.log_failure(job, executor, e, jbuff)
                     return
-                logconfig.logger.debug(
+                logger.debug(
                     "Job canceled mid-flight for entrypoint/id: %s/%s",
                     job.entrypoint,
                     job.id,
@@ -738,7 +743,7 @@ class QueueManager:
             except Exception as e:  # noqa: BLE001 - job code may raise anything; recorded as a failure
                 await self.log_failure(job, executor, e, jbuff)
             else:
-                logconfig.logger.debug(
+                logger.debug(
                     "Dispatching entrypoint/id: %s/%s - successful",
                     job.entrypoint,
                     job.id,

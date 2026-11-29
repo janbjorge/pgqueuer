@@ -16,7 +16,7 @@ from pgqueuer.adapters.persistence import queries
 from pgqueuer.adapters.web.auth import create_basic_auth_dependency, password_env, user_env
 from pgqueuer.adapters.web.routes import create_web_router
 from pgqueuer.adapters.web.sse import Broadcaster
-from pgqueuer.core import logconfig
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.domain.settings import ConnectionSettings, DBSettings
 
 
@@ -55,7 +55,8 @@ def create_web_app(
 
     auth = create_basic_auth_dependency()
     if auth is None:
-        logconfig.logger.warning(
+        logger = get_logger()
+        logger.warning(
             "The pgqueuer web dashboard is running WITHOUT authentication. "
             "Anyone who can reach it can browse the queue and mutate it via "
             "POST /jobs/{id}/cancel and POST /jobs/requeue. "

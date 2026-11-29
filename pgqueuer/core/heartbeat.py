@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Self
 
-from pgqueuer.core import buffers, logconfig
+from pgqueuer.core import buffers
 from pgqueuer.domain import types
+from pgqueuer.domain.logger import get_logger
 
 
 @dataclass
@@ -47,4 +48,5 @@ class Heartbeat:
             try:
                 await self.buffer.add(self.job_id)
             except Exception:
-                logconfig.logger.exception("Failed to send heartbeat")
+                logger = get_logger()
+                logger.exception("Failed to send heartbeat")

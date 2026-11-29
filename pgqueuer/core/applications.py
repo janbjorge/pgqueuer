@@ -10,7 +10,6 @@ from pgqueuer.adapters.drivers.asyncpg import AsyncpgDriver, AsyncpgPoolDriver
 from pgqueuer.adapters.drivers.psycopg import PsycopgDriver
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
-from pgqueuer.core import logconfig
 from pgqueuer.core.buffers import JobLogEntry
 from pgqueuer.core.executors import (
     AbstractEntrypointExecutor,
@@ -22,6 +21,7 @@ from pgqueuer.core.executors import (
 )
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.core.sm import SchedulerManager
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import Channel, OnFailure, QueueExecutionMode
 from pgqueuer.ports import RepositoryPort
@@ -238,7 +238,8 @@ class PgQueuer:
                 t.cancel()
             for outcome in await asyncio.gather(*tasks, return_exceptions=True):
                 if isinstance(outcome, Exception) and outcome is not raised:
-                    logconfig.logger.error("Manager failed during shutdown", exc_info=outcome)
+                    logger = get_logger()
+                    logger.error("Manager failed during shutdown", exc_info=outcome)
 
     def entrypoint(
         self,

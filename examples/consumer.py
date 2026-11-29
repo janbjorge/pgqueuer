@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 import asyncpg
 
 from pgqueuer import PgQueuer
-from pgqueuer.core.logconfig import logger
 from pgqueuer.db import AsyncpgDriver
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.models import Context, Job, Schedule
 
 
@@ -71,6 +71,7 @@ async def main() -> AsyncGenerator[PgQueuer, None]:
     Yields:
         PgQueuer: The configured instance ready for processing jobs and schedules.
     """
+    logger = get_logger()
     logger.info("setup")
     try:
         pgq = await create_pgqueuer()

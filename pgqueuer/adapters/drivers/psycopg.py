@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import TYPE_CHECKING, Self
 
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.ports.driver import Driver, NotifyCallback, SyncDriver
 
 if TYPE_CHECKING:
@@ -105,6 +105,7 @@ class PsycopgDriver(Driver):
 
         One watcher per connection: psycopg gives each notification to a single notifies() reader.
         """
+        logger = get_logger()
         while not self.shutdown.is_set():
             # psycopg has no lock-free wait; each slice delays a query by at most this long.
             async for note in self._connection.notifies(timeout=0.05, stop_after=1):
@@ -112,7 +113,7 @@ class PsycopgDriver(Driver):
                     try:
                         callback(note.payload)
                     except Exception:
-                        logging.getLogger("pgqueuer").exception(
+                        logger.exception(
                             "Unhandled error in NOTIFY callback for channel %s",
                             note.channel,
                         )

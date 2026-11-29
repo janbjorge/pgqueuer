@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
@@ -27,6 +26,7 @@ from pgqueuer.adapters.persistence import (
 )
 from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
 from pgqueuer.domain import errors, models, types
+from pgqueuer.domain.logger import get_logger
 from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
@@ -186,7 +186,8 @@ class Queries:
         """
         found = await self.missing_schema()
         if found.speed_only:
-            logging.getLogger("pgqueuer").warning(
+            logger = get_logger()
+            logger.warning(
                 "Queries run slower until 'pgq upgrade' creates the missing %s.",
                 ", ".join(entry.describe() for entry in found.speed_only),
             )
@@ -223,8 +224,9 @@ class Queries:
             computed = await self.plan_upgrade(widen_id)
             for statement in computed.statements:
                 await self.driver.execute(statement)
+        logger = get_logger()
         for note in computed.notes:
-            logging.getLogger("pgqueuer").warning("%s", note)
+            logger.warning("%s", note)
         return computed
 
     async def upgrade(self) -> None:
