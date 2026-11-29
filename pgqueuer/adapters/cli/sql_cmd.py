@@ -9,15 +9,6 @@ import typer
 
 from pgqueuer.adapters.persistence import qb, schema_ddl
 
-sql_app = typer.Typer(
-    help=(
-        "Emit PgQueuer SQL to stdout without connecting to a database. "
-        "Output is deterministic, semicolon-terminated SQL suitable for "
-        "piping to psql or saving as a migration file."
-    ),
-    no_args_is_help=True,
-)
-
 # Shared option/argument definitions; the executing twins in cli.py reuse these
 # so `pgq sql X` and `pgq X` stay flag-compatible without drifting help text.
 DurabilityOption = Annotated[
@@ -98,7 +89,6 @@ def render_autovac(rollback: bool, settings: qb.DBSettings) -> str:
     )
 
 
-@sql_app.command(help="SQL to create the PgQueuer schema.")
 def install(
     ctx: typer.Context,
     durability: DurabilityOption = None,
@@ -110,18 +100,10 @@ def install(
     typer.echo(schema_ddl.render_install(settings, create_schema=create_schema))
 
 
-@sql_app.command(help="SQL to drop all PgQueuer objects.")
 def uninstall(ctx: typer.Context) -> None:
     typer.echo(schema_ddl.render_uninstall(ctx.obj.settings))
 
 
-@sql_app.command(
-    help=(
-        "SQL to migrate an existing installation to the current version. "
-        "Re-states every object behind IF NOT EXISTS; for the exact delta a "
-        "database needs, use 'pgq upgrade --plan'."
-    )
-)
 def upgrade(
     ctx: typer.Context,
     durability: DurabilityOption = None,
@@ -134,7 +116,6 @@ def upgrade(
     typer.echo(render_upgrade(settings))
 
 
-@sql_app.command(help="SQL to switch table durability without data loss.")
 def durability(
     ctx: typer.Context,
     durability: DurabilityArgument,
@@ -142,9 +123,31 @@ def durability(
     typer.echo(render_durability(durability, ctx.obj.settings))
 
 
-@sql_app.command(help="SQL for recommended autovacuum settings (--rollback to reset).")
 def autovac(
     ctx: typer.Context,
     rollback: bool = typer.Option(False, help="Reset to defaults instead."),
 ) -> None:
     typer.echo(render_autovac(rollback, ctx.obj.settings))
+
+
+def create_sql_app() -> typer.Typer:
+    sql_app = typer.Typer(
+        help=(
+            "Emit PgQueuer SQL to stdout without connecting to a database. "
+            "Output is deterministic, semicolon-terminated SQL suitable for "
+            "piping to psql or saving as a migration file."
+        ),
+        no_args_is_help=True,
+    )
+    sql_app.command(help="SQL to create the PgQueuer schema.")(install)
+    sql_app.command(help="SQL to drop all PgQueuer objects.")(uninstall)
+    sql_app.command(
+        help=(
+            "SQL to migrate an existing installation to the current version. "
+            "Re-states every object behind IF NOT EXISTS; for the exact delta a "
+            "database needs, use 'pgq upgrade --plan'."
+        )
+    )(upgrade)
+    sql_app.command(help="SQL to switch table durability without data loss.")(durability)
+    sql_app.command(help="SQL for recommended autovacuum settings (--rollback to reset).")(autovac)
+    return sql_app

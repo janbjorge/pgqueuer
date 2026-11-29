@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from pgqueuer.adapters.cli import supervisor
-from pgqueuer.adapters.cli.cli import app
+from pgqueuer.adapters.cli.cli import create_app
 from pgqueuer.domain.settings import DBSettings
 from test.helpers import env_from_dsn
 
@@ -107,7 +107,7 @@ def test_cli_install_upgrade_uninstall_cycle(dsn: str) -> None:
 
     # Helper to invoke and assert success
     def invoke_ok(args: list[str], env: dict[str, str]) -> str:
-        result = runner.invoke(app, args, env=env)
+        result = runner.invoke(create_app(), args, env=env)
         if result.exit_code != 0:
             pytest.fail(
                 "Command failed:\n"
@@ -118,7 +118,7 @@ def test_cli_install_upgrade_uninstall_cycle(dsn: str) -> None:
 
     # 1. Ensure absent (uninstall). All objects are dropped with IF EXISTS,
     #    so this exits 0 even when nothing is installed.
-    result_uninstall_initial = runner.invoke(app, ["uninstall"], env=base_env)
+    result_uninstall_initial = runner.invoke(create_app(), ["uninstall"], env=base_env)
     # Accept exit_code 0 only.
     if result_uninstall_initial.exit_code != 0:
         pytest.fail(
@@ -127,7 +127,9 @@ def test_cli_install_upgrade_uninstall_cycle(dsn: str) -> None:
         )
 
     # 2. verify absent
-    result_verify_absent = runner.invoke(app, ["verify", "--expect", "absent"], env=base_env)
+    result_verify_absent = runner.invoke(
+        create_app(), ["verify", "--expect", "absent"], env=base_env
+    )
     if result_verify_absent.exit_code != 0:
         pytest.fail(
             "verify --expect absent failed:\n"
@@ -158,7 +160,7 @@ def test_cli_install_refuses_an_installed_database(dsn: str) -> None:
     """
     env = env_from_dsn(dsn)
 
-    result = CliRunner().invoke(app, ["install"], env=env)
+    result = CliRunner().invoke(create_app(), ["install"], env=env)
 
     assert result.exit_code == 1
     assert "already installed" in result.stderr
@@ -175,7 +177,7 @@ def test_cli_upgrade_reports_drift_without_a_traceback(dsn: str) -> None:
         table = DBSettings().queue_table
         connection.execute(f"ALTER TABLE {table} ALTER COLUMN payload TYPE text".encode())
 
-    result = CliRunner().invoke(app, ["upgrade"], env=env)
+    result = CliRunner().invoke(create_app(), ["upgrade"], env=env)
 
     assert result.exit_code == 1
     assert "Traceback" not in result.stderr
@@ -188,7 +190,9 @@ def test_cli_verify_names_a_missing_column(dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as connection:
         connection.execute(f"ALTER TABLE {table} DROP COLUMN headers".encode())
 
-    result = CliRunner().invoke(app, ["verify", "--expect", "present"], env=env_from_dsn(dsn))
+    result = CliRunner().invoke(
+        create_app(), ["verify", "--expect", "present"], env=env_from_dsn(dsn)
+    )
 
     assert result.exit_code == 1
     assert f"missing column '{table}.headers'" in result.stdout
@@ -199,7 +203,9 @@ def test_cli_verify_warns_on_a_missing_non_unique_index(dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as connection:
         connection.execute(f"DROP INDEX {name}".encode())
 
-    result = CliRunner().invoke(app, ["verify", "--expect", "present"], env=env_from_dsn(dsn))
+    result = CliRunner().invoke(
+        create_app(), ["verify", "--expect", "present"], env=env_from_dsn(dsn)
+    )
 
     assert result.exit_code == 0, result.stdout
     assert f"warning: missing index '{name}'" in result.stdout
@@ -213,7 +219,7 @@ def test_cli_verify_absent_stops_on_a_queue_table_outside_current_schema(dsn: st
             f"ALTER DATABASE {env['PGDATABASE']} SET search_path TO tenant, public".encode()
         )
 
-    result = CliRunner().invoke(app, ["verify", "--expect", "absent"], env=env)
+    result = CliRunner().invoke(create_app(), ["verify", "--expect", "absent"], env=env)
 
     assert result.exit_code == 1, result.output
     assert "resolves to the schema public" in str(result.exception)
@@ -221,7 +227,7 @@ def test_cli_verify_absent_stops_on_a_queue_table_outside_current_schema(dsn: st
 
 @pytest.mark.parametrize("flag", ["--durability", "-d"])
 def test_cli_upgrade_rejects_a_durability_flag(flag: str) -> None:
-    result = CliRunner().invoke(app, ["upgrade", flag, "volatile"])
+    result = CliRunner().invoke(create_app(), ["upgrade", flag, "volatile"])
 
     assert result.exit_code == 2
     assert "No such option" in result.output
@@ -246,7 +252,7 @@ def test_cli_run_forwards_heartbeat_timeout(
         captured.update(kwargs)
 
     monkeypatch.setattr(supervisor, "runit", fake_runit)
-    result = CliRunner().invoke(app, ["run", "examples.consumer:main", *extra_args])
+    result = CliRunner().invoke(create_app(), ["run", "examples.consumer:main", *extra_args])
     assert result.exit_code == 0, result.output
     assert captured["heartbeat_timeout"] == expected
 
@@ -256,7 +262,7 @@ def test_cli_upgrade_reports_converged_and_plans_the_delta(dsn: str) -> None:
     runner = CliRunner()
     env = env_from_dsn(dsn)
 
-    converged = runner.invoke(app, ["upgrade"], env=env)
+    converged = runner.invoke(create_app(), ["upgrade"], env=env)
     assert converged.exit_code == 0, converged.stdout
     assert "already up to date" in converged.stderr
     assert converged.stdout.strip() == ""
@@ -265,16 +271,16 @@ def test_cli_upgrade_reports_converged_and_plans_the_delta(dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as connection:
         connection.execute(f"DROP INDEX {name}".encode())
 
-    planned = runner.invoke(app, ["upgrade", "--plan"], env=env)
+    planned = runner.invoke(create_app(), ["upgrade", "--plan"], env=env)
     assert planned.exit_code == 0, planned.stdout
     assert planned.stdout.count("CREATE INDEX") == 1
     assert name in planned.stdout
     assert planned.stdout.startswith("-- pgqueuer ")
     assert "Would apply 1 statement." in planned.stderr
 
-    applied = runner.invoke(app, ["upgrade"], env=env)
+    applied = runner.invoke(create_app(), ["upgrade"], env=env)
     assert applied.exit_code == 0, applied.stdout
     assert "Applied 1 statement." in applied.stderr
     assert applied.stdout.strip() == ""
 
-    assert "already up to date" in runner.invoke(app, ["upgrade"], env=env).stderr
+    assert "already up to date" in runner.invoke(create_app(), ["upgrade"], env=env).stderr

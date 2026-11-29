@@ -6,7 +6,7 @@ import pytest
 import uvicorn
 from typer.testing import CliRunner
 
-from pgqueuer.adapters.cli.cli import app
+from pgqueuer.adapters.cli.cli import create_app
 
 
 @pytest.fixture
@@ -21,20 +21,20 @@ def uvicorn_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def test_cli_web_defaults(uvicorn_calls: list[dict[str, Any]]) -> None:
-    result = CliRunner().invoke(app, ["web"])
+    result = CliRunner().invoke(create_app(), ["web"])
     assert result.exit_code == 0, result.output
     assert uvicorn_calls == [{"host": "127.0.0.1", "port": 8080}]
 
 
 def test_cli_web_flags(uvicorn_calls: list[dict[str, Any]]) -> None:
-    result = CliRunner().invoke(app, ["web", "--host", "0.0.0.0", "--port", "9000"])
+    result = CliRunner().invoke(create_app(), ["web", "--host", "0.0.0.0", "--port", "9000"])
     assert result.exit_code == 0, result.output
     assert uvicorn_calls == [{"host": "0.0.0.0", "port": 9000}]
 
 
 def test_cli_web_env_vars(uvicorn_calls: list[dict[str, Any]]) -> None:
     result = CliRunner().invoke(
-        app,
+        create_app(),
         ["web"],
         env={"PGQUEUER_WEB_HOST": "0.0.0.0", "PGQUEUER_WEB_PORT": "9001"},
     )
@@ -44,7 +44,7 @@ def test_cli_web_env_vars(uvicorn_calls: list[dict[str, Any]]) -> None:
 
 def test_cli_web_flag_beats_env(uvicorn_calls: list[dict[str, Any]]) -> None:
     result = CliRunner().invoke(
-        app,
+        create_app(),
         ["web", "--port", "9002"],
         env={"PGQUEUER_WEB_PORT": "9999"},
     )

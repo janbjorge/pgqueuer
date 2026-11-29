@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Annotated, TypeVar, assert_never
+from typing import Annotated, TypeVar, assert_never
 
 import typer
 from pydantic_core import to_json
@@ -29,17 +29,6 @@ from pgqueuer.domain.schema import model as schema_model
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.ports.driver import Driver
 
-if TYPE_CHECKING:
-    import uvloop
-
-try:
-    import uvloop
-
-    HAS_UVLOOP = True
-except ImportError:
-    HAS_UVLOOP = False
-
-
 T = TypeVar("T")
 
 
@@ -50,22 +39,11 @@ def asyncio_run(coro: Coroutine[object, object, T]) -> T:
         # selector loop on every supported Windows + Python combination.
         with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
             return runner.run(coro)
-    if HAS_UVLOOP:
-        return uvloop.run(coro)
-    return asyncio.run(coro)
-
-
-app = typer.Typer(
-    help=(
-        "PgQueuer CLI: Manage and monitor recurring schedules with PostgreSQL, "
-        "featuring dashboards, real-time tracking, and schema tools."
-    ),
-    epilog="Explore documentation and examples: https://github.com/janbjorge/pgqueuer",
-    no_args_is_help=True,
-    pretty_exceptions_show_locals=False,
-    add_completion=False,
-)
-app.add_typer(sql_cmd.sql_app, name="sql")
+    try:
+        import uvloop  # noqa: PLC0415 - not installed on Windows
+    except ImportError:
+        return asyncio.run(coro)
+    return uvloop.run(coro)
 
 
 Limit = Annotated[int, typer.Option("-n", "--limit", help="Maximum number of rows to display.")]
@@ -106,7 +84,6 @@ class AppConfig:
             os.environ["PGQUEUER_DSN"] = self.pg_dsn
 
 
-@app.callback()
 def main(
     ctx: Context,
     prefix: str = typer.Option(
@@ -301,7 +278,6 @@ def located(settings: qb.DBSettings) -> str:
     return f"prefix={settings.prefix!r}, schema={where}"
 
 
-@app.command(help="Install the necessary database schema for PgQueuer.")
 def install(
     ctx: Context,
     durability: sql_cmd.DurabilityOption = None,
@@ -361,7 +337,6 @@ async def verify_absent(q: queries.Queries) -> int:
     return 1 if divergence else 0
 
 
-@app.command(help="Verify PgQueuer database objects.")
 def verify(
     ctx: Context,
     expect: VerifyMode = typer.Option(
@@ -382,7 +357,6 @@ def verify(
     asyncio_run(run())
 
 
-@app.command(help="Remove the PgQueuer schema from the database.")
 def uninstall(
     ctx: Context,
 ) -> None:
@@ -406,12 +380,6 @@ def report_upgrade(applied: schema_model.Plan, planned_only: bool) -> None:
     typer.secho(f"{verb} {count} statement{'' if count == 1 else 's'}.", err=True)
 
 
-@app.command(
-    help=(
-        "Bring the schema up to what this release declares. "
-        "Use --plan to see the delta this database needs without applying it."
-    )
-)
 def upgrade(
     ctx: Context,
     plan: bool = typer.Option(
@@ -440,7 +408,6 @@ def upgrade(
     report_upgrade(applied, planned_only=plan)
 
 
-@app.command(help="Display a live dashboard showing job statistics.")
 def dashboard(
     ctx: Context,
     interval: float | None = typer.Option(
@@ -465,7 +432,6 @@ def dashboard(
     asyncio_run(run())
 
 
-@app.command(help="Serve the web dashboard (requires the 'web' extra).")
 def web(
     ctx: Context,
     host: str = typer.Option(
@@ -497,7 +463,6 @@ def web(
     )
 
 
-@app.command(help="Listen to a PostgreSQL NOTIFY channel for debug purposes.")
 def listen(
     ctx: Context,
     channel: str | None = typer.Option(
@@ -513,7 +478,6 @@ def listen(
     asyncio_run(run())
 
 
-@app.command(help="Start a PgQueuer.")
 def run(
     factory_fn: str = typer.Argument(
         ...,
@@ -595,7 +559,6 @@ def run(
     )
 
 
-@app.command(help="Manage schedules in the PgQueuer system.")
 def schedules(
     ctx: Context,
     remove: list[str] = typer.Option(
@@ -621,7 +584,6 @@ def schedules(
     asyncio_run(run_async())
 
 
-@app.command(help="Manually enqueue a job into the PgQueuer system.")
 def queue(
     ctx: Context,
     entrypoint: str = typer.Argument(
@@ -669,12 +631,6 @@ def queue(
     asyncio_run(run_async())
 
 
-@app.command(
-    help=(
-        "List jobs held with status 'failed' for manual intervention. "
-        "With --json, payloads are reported by size only."
-    )
-)
 def failed(
     ctx: Context,
     limit: Limit = 25,
@@ -710,7 +666,6 @@ def failed(
     asyncio_run(run())
 
 
-@app.command(help="Re-queue failed jobs by ID so they can be processed again.")
 def requeue(
     ctx: Context,
     ids: list[int] = typer.Argument(..., help="Job IDs to re-queue."),
@@ -727,7 +682,6 @@ def requeue(
     asyncio_run(run())
 
 
-@app.command(help="List picked jobs whose heartbeat is older than the threshold.")
 def stale(
     ctx: Context,
     threshold: float = typer.Option(
@@ -775,7 +729,6 @@ def stale(
     asyncio_run(run())
 
 
-@app.command(help="List queue managers currently holding picked jobs.")
 def workers(
     ctx: Context,
     as_json: JsonFlag = False,
@@ -816,7 +769,6 @@ def workers(
     asyncio_run(run())
 
 
-@app.command(help="Show how many jobs wait in 'queued' per entrypoint, and how old they are.")
 def backlog(
     ctx: Context,
     as_json: JsonFlag = False,
@@ -857,7 +809,6 @@ def backlog(
     asyncio_run(run())
 
 
-@app.command(help="Count jobs in the queue table per entrypoint, status and priority.")
 def size(
     ctx: Context,
     as_json: JsonFlag = False,
@@ -876,7 +827,6 @@ def size(
     asyncio_run(run())
 
 
-@app.command(help="Total jobs per entrypoint and status, from the statistics table.")
 def throughput(
     ctx: Context,
     period: float | None = typer.Option(
@@ -903,7 +853,6 @@ def throughput(
     asyncio_run(run())
 
 
-@app.command(help="Show the most recent job status changes from the log table.")
 def log(
     ctx: Context,
     limit: Limit = 25,
@@ -939,12 +888,6 @@ def log(
     asyncio_run(run())
 
 
-@app.command(
-    help=(
-        "List jobs in the queue table, highest priority first. "
-        "With --json, payloads are reported by size only."
-    )
-)
 def jobs(
     ctx: Context,
     limit: Limit = 25,
@@ -984,7 +927,6 @@ def jobs(
     asyncio_run(run())
 
 
-@app.command(help="Show each PgQueuer table's persistence, estimated rows and size.")
 def tables(
     ctx: Context,
     as_json: JsonFlag = False,
@@ -1003,7 +945,6 @@ def tables(
     asyncio_run(run())
 
 
-@app.command(help="Alter the logging durability for PgQueuer tables.")
 def durability(
     ctx: Context,
     durability: sql_cmd.DurabilityArgument,
@@ -1018,7 +959,6 @@ def durability(
     typer.secho(f"Set PgQueuer durability to {durability.value}.", err=True)
 
 
-@app.command(name="autovac", help="Optimize autovacuum settings for PgQueuer tables.")
 def optimize_autovacuum(
     ctx: Context,
     rollback: bool = typer.Option(False, help="Reset to defaults instead."),
@@ -1038,5 +978,63 @@ def optimize_autovacuum(
     )
 
 
+def create_app() -> typer.Typer:
+    app = typer.Typer(
+        help=(
+            "PgQueuer CLI: Manage and monitor recurring schedules with PostgreSQL, "
+            "featuring dashboards, real-time tracking, and schema tools."
+        ),
+        epilog="Explore documentation and examples: https://github.com/janbjorge/pgqueuer",
+        no_args_is_help=True,
+        pretty_exceptions_show_locals=False,
+        add_completion=False,
+    )
+    app.add_typer(sql_cmd.create_sql_app(), name="sql")
+    app.callback()(main)
+    app.command(help="Install the necessary database schema for PgQueuer.")(install)
+    app.command(help="Verify PgQueuer database objects.")(verify)
+    app.command(help="Remove the PgQueuer schema from the database.")(uninstall)
+    app.command(
+        help=(
+            "Bring the schema up to what this release declares. "
+            "Use --plan to see the delta this database needs without applying it."
+        )
+    )(upgrade)
+    app.command(help="Display a live dashboard showing job statistics.")(dashboard)
+    app.command(help="Serve the web dashboard (requires the 'web' extra).")(web)
+    app.command(help="Listen to a PostgreSQL NOTIFY channel for debug purposes.")(listen)
+    app.command(help="Start a PgQueuer.")(run)
+    app.command(help="Manage schedules in the PgQueuer system.")(schedules)
+    app.command(help="Manually enqueue a job into the PgQueuer system.")(queue)
+    app.command(
+        help=(
+            "List jobs held with status 'failed' for manual intervention. "
+            "With --json, payloads are reported by size only."
+        )
+    )(failed)
+    app.command(help="Re-queue failed jobs by ID so they can be processed again.")(requeue)
+    app.command(help="List picked jobs whose heartbeat is older than the threshold.")(stale)
+    app.command(help="List queue managers currently holding picked jobs.")(workers)
+    app.command(
+        help="Show how many jobs wait in 'queued' per entrypoint, and how old they are.",
+    )(backlog)
+    app.command(help="Count jobs in the queue table per entrypoint, status and priority.")(size)
+    app.command(help="Total jobs per entrypoint and status, from the statistics table.")(throughput)
+    app.command(help="Show the most recent job status changes from the log table.")(log)
+    app.command(
+        help=(
+            "List jobs in the queue table, highest priority first. "
+            "With --json, payloads are reported by size only."
+        )
+    )(jobs)
+    app.command(help="Show each PgQueuer table's persistence, estimated rows and size.")(tables)
+    app.command(help="Alter the logging durability for PgQueuer tables.")(durability)
+    app.command(
+        name="autovac",
+        help="Optimize autovacuum settings for PgQueuer tables.",
+    )(optimize_autovacuum)
+    return app
+
+
 if __name__ == "__main__":
-    app(prog_name="pgqueuer")
+    create_app()(prog_name="pgqueuer")

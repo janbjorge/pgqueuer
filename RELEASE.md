@@ -30,6 +30,8 @@
 - Internal: the web dashboard and `pgqueuer.core.insights` drop their module constants. Use
   `user_env()`, `password_env()`, `page_size()` and `default_stale_threshold()`. Routes and
   responses do not change.
+- Internal: `pgqueuer.adapters.cli.cli.create_app()` builds the `pgq` Typer app, and the
+  module attribute `app` no longer exists. Commands and their output do not change.
 
 ---
 

@@ -22,12 +22,10 @@ from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
 PlanMode = Literal["auto", "force_custom_plan", "force_generic_plan"]
-# PostgreSQL weighs the generic plan against custom ones only after five executions.
-WARMUP_EXECUTIONS = 6
-EXPLAIN_RUNS = 5
-STATEMENT = "pgq_dequeue_plan"
 
-app = typer.Typer(add_completion=False)
+
+def statement_name() -> str:
+    return "pgq_dequeue_plan"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,7 +68,7 @@ async def rolled_back(conn: asyncpg.Connection, sql: str) -> object:
 async def plan_counts(conn: asyncpg.Connection) -> dict[str, int]:
     row = await conn.fetchrow(
         "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE name = $1",
-        STATEMENT,
+        statement_name(),
     )
     return {key: cell(dict(row or {}), key, int) for key in ("generic_plans", "custom_plans")}
 
@@ -81,14 +79,14 @@ async def execute_call(conn: asyncpg.Connection, args: tuple[object, ...]) -> st
         """SELECT parameter_type::text AS parameter_type FROM pg_prepared_statements,
             unnest(parameter_types) WITH ORDINALITY AS parameter(parameter_type, position)
         WHERE name = $1 ORDER BY position""",
-        STATEMENT,
+        statement_name(),
     )
     literals: list[str] = []
     for arg, row in zip(args, types, strict=True):
         type_name = cell(dict(row), "parameter_type", str)
         literal = await conn.fetchval(f"SELECT quote_literal($1::{type_name})", arg)
         literals.append(f"{literal}::{type_name}")
-    return f"EXECUTE {STATEMENT}({', '.join(literals)})"
+    return f"EXECUTE {statement_name()}({', '.join(literals)})"
 
 
 async def explain_mode(
@@ -97,15 +95,16 @@ async def explain_mode(
     sql, args = query.sql, query.args
     await conn.execute(f"SET plan_cache_mode = {mode}")
     async with contextlib.AsyncExitStack() as stack:
-        await conn.execute(f"PREPARE {STATEMENT} AS {sql}")
-        stack.push_async_callback(conn.execute, f"DEALLOCATE {STATEMENT}")
+        await conn.execute(f"PREPARE {statement_name()} AS {sql}")
+        stack.push_async_callback(conn.execute, f"DEALLOCATE {statement_name()}")
         call = await execute_call(conn, args)
-        for _ in range(WARMUP_EXECUTIONS):
+        # PostgreSQL weighs the generic plan against custom ones only after five executions.
+        for _ in range(6):
             await rolled_back(conn, call)
         before = await plan_counts(conn)
         plans = [
             parse_plan(await rolled_back(conn, f"EXPLAIN (ANALYZE, FORMAT JSON) {call}"))
-            for _ in range(EXPLAIN_RUNS)
+            for _ in range(5)
         ]
         after = await plan_counts(conn)
     fastest = min(plans, key=lambda plan: number(plan, "Execution Time"))
@@ -163,7 +162,6 @@ async def ramp(
     return records
 
 
-@app.command(help="Ramp the queue and EXPLAIN ANALYZE the dequeue. TRUNCATES the queue and log.")
 def main(
     entrypoints: int = typer.Option(27, min=1),
     concurrency_limits: str = typer.Option(
@@ -176,6 +174,7 @@ def main(
     ),
     output_json: Path | None = typer.Option(None),
 ) -> None:
+    """Ramp the queue and EXPLAIN ANALYZE the dequeue. TRUNCATES the queue and log."""
     totals = [int(step) for step in steps.split(",")]
     if totals != sorted(totals) or totals[0] < 0:
         raise typer.BadParameter("steps must be non-negative and non-decreasing")
@@ -202,4 +201,4 @@ def main(
 
 
 if __name__ == "__main__":
-    app()
+    typer.run(main)
