@@ -25,7 +25,9 @@ from pgqueuer.adapters.persistence.composer import ComposedQuery
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
-SNAPSHOT_DIR = Path(__file__).parent / "query_shapes"
+
+def snapshot_dir() -> Path:
+    return Path(__file__).parent / "query_shapes"
 
 
 def pinned_builder() -> qb.QueryQueueBuilder:
@@ -78,7 +80,7 @@ def test_dequeue_shape_follows_the_configured_gates(
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
-    assert query.sql + "\n" == (SNAPSHOT_DIR / f"dequeue_{snapshot}.sql").read_text()
+    assert query.sql + "\n" == (snapshot_dir() / f"dequeue_{snapshot}.sql").read_text()
 
 
 @pytest.mark.parametrize(
@@ -100,7 +102,7 @@ def test_dequeue_sql_matches_snapshot(
     placeholders = {int(n) for n in re.findall(r"\$(\d+)", query.sql)}
     assert placeholders == set(range(1, len(query.args) + 1))
 
-    path = SNAPSHOT_DIR / f"dequeue_{shape}.sql"
+    path = snapshot_dir() / f"dequeue_{shape}.sql"
     expected = query.sql + "\n"
     if update_snapshots():
         path.write_text(expected)

@@ -5,8 +5,6 @@ from __future__ import annotations
 from pgqueuer.adapters.persistence.composer import block
 from pgqueuer.domain.settings import QualifiedNames
 
-FINAL = "SELECT * FROM claimed ORDER BY priority DESC, id ASC;"
-
 
 def due(alias: str = "") -> str:
     """The one predicate for a job whose ``execute_after`` has been reached."""
@@ -16,7 +14,11 @@ def due(alias: str = "") -> str:
 
 def statement(*ctes: str) -> str:
     """Chain the CTEs a call needs into one statement; an empty one is left out."""
-    return "WITH\n" + ",\n\n".join(block(cte) for cte in ctes if cte) + "\n" + FINAL
+    return (
+        "WITH\n"
+        + ",\n\n".join(block(cte) for cte in ctes if cte)
+        + "\nSELECT * FROM claimed ORDER BY priority DESC, id ASC;"
+    )
 
 
 def worker_load(queue: str, batch: int, budget: str) -> str:

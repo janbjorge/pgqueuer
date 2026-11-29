@@ -22,6 +22,8 @@
   `composer.QueryTemplate` and `composer.TemplateComposer` are removed.
   `QueryQueueBuilder.dequeue_templates` is now `dequeue_texts`. SQL and
   arguments are unchanged.
+- Internal: `statement()` writes the final SELECT itself, and `dequeue.FINAL` no longer
+  exists. The SQL does not change.
 
 ---
 
