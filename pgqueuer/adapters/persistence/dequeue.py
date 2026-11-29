@@ -145,7 +145,7 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
 
     A limited entrypoint has numbered seats; a picked job holds one in ``slot``.
     The partial unique index on (entrypoint, slot) sees uncommitted rows, so the
-    loser of a seat race fails with 23505 instead of overshooting (#761).
+    loser of a seat race fails with 23505 instead of overshooting.
     """
     queue = names.queue_table
     cap = "$5" if budget else ""
@@ -208,7 +208,7 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
             WHERE available.remaining IS NULL
         )
         """,
-        # Windowing before the lock keeps SKIP LOCKED from sliding past the cap (#761). The
+        # Windowing before the lock keeps SKIP LOCKED from sliding past the cap. The
         # planner cannot evaluate the LEAST cap; the constant LIMIT bounds its estimate.
         f"""
         -- Claims for limited entrypoints; the window is fixed before the lock.
