@@ -32,6 +32,9 @@
   responses do not change.
 - Internal: `pgqueuer.adapters.cli.cli.create_app()` builds the `pgq` Typer app, and the
   module attribute `app` no longer exists. Commands and their output do not change.
+- Re-export modules drop `__all__` and re-export each name as `from x import Name as Name`.
+  Every public name still imports. `pgqueuer.__version__` still works, but `dir(pgqueuer)` no
+  longer lists it. `from pgqueuer import *` now also binds submodule names.
 
 ---
 

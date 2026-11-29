@@ -148,7 +148,7 @@ Files like `pgqueuer/qm.py`, `pgqueuer/queries.py`, `pgqueuer/models.py`, etc. a
 
 ### Deprecation Pattern
 
-When deprecating dataclass fields, use a module-level `_SENTINEL = object()` default with a `warnings.warn(..., DeprecationWarning, stacklevel=2)` check in `__post_init__`.
+To deprecate a dataclass field, make its default the only member of an `Enum` class: `class Unset(Enum): TOKEN = auto()`. In `__post_init__`, call `warnings.warn(..., DeprecationWarning, stacklevel=2)` if the value `is not Unset.TOKEN`. Mypy narrows on that check. A module-level `object()` sentinel is a global, so do not use one.
 
 ### Dependency Injection
 
@@ -279,21 +279,32 @@ When surrounding indentation would leak into the string, normalize with `textwra
 
 ### `__all__`
 
-`__all__` belongs only in re-export modules: package `__init__.py` files and the top-level backward-compatibility shims. Internal modules do not declare it — everything is importable, per the no-underscore rule above.
+No module declares `__all__`. To re-export a name, import it as `from x import Name as Name` (PEP 484). Package `__init__.py` files and the top-level backward-compatibility shims do this for each public name. A plain `from x import Name` stays private. Mypy strict and ruff read the `as Name` form as an export. Ruff's PLC0414 calls it a useless alias, so `pyproject.toml` turns that rule off for the re-export modules only.
 
 ### Module-Level State
 
-**No globals. Ever.** Globals are banned outright — mutable *and* immutable data structures alike. No module-level registries, lookup tables, caches, collections, config objects, or singletons that hold program data. Runtime state and data live on an instance and are passed explicitly; if something must be shared, thread it through a constructor or method argument, never a module attribute.
+**No globals.** A module holds only imports, `def`, `class` and type annotations. Type annotations are `TypeAlias`, `Literal` and union aliases, `TypeVar`, `ParamSpec`, `NewType`, and bare annotations without a value. Any other name or statement is a global:
 
-A module-level `list`/`dict`/`set`/`tuple`/dataclass instance used as a registry, table, or accumulator **is a global — forbidden.** Put it on a class (class attribute or instance) and pass it explicitly.
+- constants of any type, also `UPPER_SNAKE_CASE` `str` and `int`
+- `__all__`, `__version__`, typer apps, `pytestmark` and `HAS_X` import flags
+- calls and other statements that run at import, and the `global` keyword
 
-The only module-level names permitted are those the type system or a framework structurally requires, none of which hold program data:
+Two exceptions stay. Add no more:
 
-- Type-level declarations: `NewType`, `TypeAlias`, `Literal` aliases, `Protocol`/`TypeVar` definitions, `__all__`.
-- Scalar literal constants (`UPPER_SNAKE_CASE` `int`/`str`/`bytes`/`bool`) and the deprecation `_SENTINEL = object()`.
-- Framework-mandated singletons that hold no mutable state (`app = typer.Typer(...)`).
+- `logconfig.logger`, the `pgqueuer` logger, with the line that gives it a `NullHandler`. Other modules log through this logger and add no logger of their own.
+- `tracing.TRACER`, the store of the deprecated `set_tracing_class()`. Both go in the next major release.
 
-The grandfathered `tracing.TRACER` is the sole legacy exception; add no more, and migrate it off module level when the code is next touched.
+An `if TYPE_CHECKING:` guard around imports or defs is fine. Runtime state lives on an instance. To share it, pass it through a constructor or method argument.
+
+Fixes:
+
+- A literal with one use: write it at that use.
+- A value with several uses in one module: a parameter default, an attribute or method of the class that owns it, or a small function that returns it.
+- A value that several modules share: a function in the module that owns the concept, or a `StrEnum` for a set of related strings.
+- A lookup dict: `match`/`case` or a function.
+- An optional import: a function with `importlib.util.find_spec`, or a try-import inside the function that needs it.
+- A module attribute that the public API needs, such as `pgqueuer.__version__`: a module-level `def __getattr__` (PEP 562). Put it under `if not TYPE_CHECKING:`, so type checkers still flag unknown names.
+- Test data: inline in the test, a list inside `@pytest.mark.parametrize`, a helper function, or a fixture. Put a mark on each test; do not use `pytestmark`.
 
 ### Error Handling
 

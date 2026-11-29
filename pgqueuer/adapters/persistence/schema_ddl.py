@@ -21,10 +21,14 @@ from pgqueuer.domain.schema.statistics import unique_count_key, unique_count_nam
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import IndexName, TableName
 
-try:
-    from pgqueuer._version import version as VERSION  # noqa: N812 - module constant
-except ImportError:  # Source checkout without a build; the header says so.
-    VERSION = "0.0.0"
+
+def version() -> str:
+    """Return the installed release, or 0.0.0 in a source checkout without a build."""
+    try:
+        from pgqueuer._version import version as release  # noqa: PLC0415 - the build writes it
+    except ImportError:  # Source checkout without a build; the header says so.
+        return "0.0.0"
+    return release
 
 
 def spelled(value: str, settings: DBSettings) -> str:
@@ -105,7 +109,7 @@ def render_trigger(entry: Trigger, settings: DBSettings, *, replace: bool = Fals
 def provenance(settings: DBSettings) -> str:
     """Names the release and the settings that shaped the statements below it."""
     return (
-        f"-- pgqueuer {VERSION} -- prefix={settings.prefix!r} "
+        f"-- pgqueuer {version()} -- prefix={settings.prefix!r} "
         f"schema={settings.db_schema!r} durability={settings.durability.value}"
     )
 
