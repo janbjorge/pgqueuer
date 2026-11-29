@@ -281,8 +281,8 @@ leaves open.
     are recorded, the severity vocabulary (see the schema manifest model).
 
 - [x] **ADR-0027: SQL statements are fixed text**
-  - Decision: a statement is fixed text with fixed `$n`, next to the code
-    that runs it; a statement with variants is one plain function per
+  - Decision: a statement is fixed text with fixed `$n`, in a builder
+    method in `qb.py`; a statement with variants is one plain function per
     variant family; no generic composer.
   - Fork: fixed text vs. the composer (ADR-0024) vs. one statement for
     every variant with neutral parameters.
@@ -292,7 +292,7 @@ leaves open.
   - Pointers: query builders in `pgqueuer/adapters/persistence/qb.py`;
     dequeue text in `pgqueuer/adapters/persistence/dequeue.py`.
   - Not covered: schema DDL (ADR-0016, ADR-0025), which statements get
-    variants, the order in which builders move.
+    variants.
 
 ### Runtime & process
 
