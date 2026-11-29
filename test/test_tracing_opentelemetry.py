@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sys
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,7 +25,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
 
-from pgqueuer.adapters.tracing.opentelemetry import OpenTelemetryTracing
+from pgqueuer.adapters.tracing.opentelemetry import OpenTelemetryTracing, has_otel
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.domain.models import Job
 from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueExecutionMode, QueueManagerId
@@ -374,6 +375,15 @@ async def test_queue_manager_span_status_follows_handler(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def uncached_otel_check() -> Iterator[None]:
+    """Clear the cached OpenTelemetry check around a test that hides the SDK."""
+    has_otel.cache_clear()
+    yield
+    has_otel.cache_clear()
+
+
+@pytest.mark.usefixtures("uncached_otel_check")
 def test_trace_publish_graceful_without_otel(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "opentelemetry", None)
     t = OpenTelemetryTracing()
@@ -381,6 +391,7 @@ def test_trace_publish_graceful_without_otel(monkeypatch: pytest.MonkeyPatch) ->
     assert headers == [{}, {}]
 
 
+@pytest.mark.usefixtures("uncached_otel_check")
 async def test_trace_process_graceful_without_otel(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "opentelemetry", None)
     t = OpenTelemetryTracing()

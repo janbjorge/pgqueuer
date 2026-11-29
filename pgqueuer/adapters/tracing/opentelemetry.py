@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -11,6 +12,8 @@ from pgqueuer.domain.models import Job
 from pgqueuer.ports.tracing import TracingProtocol
 
 
+# The tracer calls this per publish and per job, and a failed import is slow.
+@functools.cache
 def has_otel() -> bool:
     """Return True if Python can import the OpenTelemetry API and semantic conventions."""
     try:
