@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Generator
 from functools import partial
 from http import HTTPStatus
-from pathlib import Path
 
 import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
-from pgqueuer.db import AsyncpgDriver
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from examples.fastapi_usage import create_app
+from pgqueuer.db import AsyncpgDriver
 
 
 @pytest.fixture(autouse=True)

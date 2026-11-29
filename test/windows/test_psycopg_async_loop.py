@@ -7,17 +7,6 @@ import pytest
 
 from pgqueuer.adapters.cli import cli
 
-pytestmark = [
-    pytest.mark.skipif(
-        sys.platform != "win32",
-        reason="ProactorEventLoop is only the default on Windows",
-    ),
-    pytest.mark.skipif(
-        "PGHOST" not in os.environ,
-        reason="No PostgreSQL configured (set PGHOST/PGUSER/PGDATABASE to run)",
-    ),
-]
-
 
 def _conninfo() -> str:
     from psycopg.conninfo import make_conninfo
@@ -31,6 +20,14 @@ def _conninfo() -> str:
     )
 
 
+@pytest.mark.skipif(
+    "PGHOST" not in os.environ,
+    reason="No PostgreSQL configured (set PGHOST/PGUSER/PGDATABASE to run)",
+)
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="ProactorEventLoop is only the default on Windows",
+)
 def test_asyncio_run_drives_psycopg_async_connection() -> None:
     psycopg = pytest.importorskip("psycopg")
 

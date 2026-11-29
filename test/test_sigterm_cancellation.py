@@ -17,8 +17,13 @@ from pgqueuer.domain import models
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 
-EP_UNLIMITED = EntrypointExecutionParameter(0)
-EP_SERIAL = EntrypointExecutionParameter(1)
+
+def ep_unlimited() -> EntrypointExecutionParameter:
+    return EntrypointExecutionParameter(0)
+
+
+def ep_serial() -> EntrypointExecutionParameter:
+    return EntrypointExecutionParameter(1)
 
 
 async def test_log_canceled_releases_picked_row(queries: InMemoryQueries) -> None:
@@ -27,7 +32,7 @@ async def test_log_canceled_releases_picked_row(queries: InMemoryQueries) -> Non
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
         10,
-        {QueueEntrypoint("ep"): EP_UNLIMITED},
+        {QueueEntrypoint("ep"): ep_unlimited()},
         qm_id,
         None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -41,7 +46,7 @@ async def test_log_canceled_releases_picked_row(queries: InMemoryQueries) -> Non
     assert [e.status for e in log if e.job_id == job.id and e.status == "canceled"] == ["canceled"]
     again = await queries.dequeue(
         10,
-        {QueueEntrypoint("ep"): EP_UNLIMITED},
+        {QueueEntrypoint("ep"): ep_unlimited()},
         qm_id,
         None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -64,7 +69,7 @@ async def test_dispatch_cancellation_error_logs_canceled(
     await queries.enqueue("hang", b"payload", priority=1)
     jobs = await queries.dequeue(
         10,
-        {QueueEntrypoint("hang"): EP_UNLIMITED},
+        {QueueEntrypoint("hang"): ep_unlimited()},
         qm.queue_manager_id,
         None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -113,7 +118,7 @@ async def test_cancel_frees_concurrency_slot(queries: InMemoryQueries) -> None:
     await queries.enqueue("serial", b"first", priority=1)
     jobs = await queries.dequeue(
         10,
-        {QueueEntrypoint("serial"): EP_SERIAL},
+        {QueueEntrypoint("serial"): ep_serial()},
         qm.queue_manager_id,
         None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -138,7 +143,7 @@ async def test_cancel_frees_concurrency_slot(queries: InMemoryQueries) -> None:
     await queries.enqueue("serial", b"second", priority=1)
     next_jobs = await queries.dequeue(
         10,
-        {QueueEntrypoint("serial"): EP_SERIAL},
+        {QueueEntrypoint("serial"): ep_serial()},
         qm.queue_manager_id,
         None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -158,7 +163,7 @@ async def test_stale_recovery_bypasses_concurrency_limit(
     await queries.enqueue("ep", b"x", priority=1)
     jobs_a = await queries.dequeue(
         10,
-        {QueueEntrypoint("ep"): EP_SERIAL},
+        {QueueEntrypoint("ep"): ep_serial()},
         qm_a,
         None,
         heartbeat_timeout=heartbeat_timeout,
@@ -171,7 +176,7 @@ async def test_stale_recovery_bypasses_concurrency_limit(
     qm_b = QueueManagerId(uuid.uuid4())
     jobs_b = await queries.dequeue(
         10,
-        {QueueEntrypoint("ep"): EP_SERIAL},
+        {QueueEntrypoint("ep"): ep_serial()},
         qm_b,
         None,
         heartbeat_timeout=heartbeat_timeout,

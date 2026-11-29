@@ -17,8 +17,9 @@ from pgqueuer.models import Job
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
 
-HOUR = timedelta(hours=1)
-GUARD = 15
+
+def hour() -> timedelta:
+    return timedelta(hours=1)
 
 
 @dataclasses.dataclass
@@ -59,9 +60,9 @@ async def recorded(
 
     monkeypatch.setattr(q, "dequeue", counting)
     monkeypatch.setattr(listeners, "wait_for_notice_event", recording)
-    task = asyncio.create_task(qm.run(dequeue_timeout=HOUR, **run_kwargs))
+    task = asyncio.create_task(qm.run(dequeue_timeout=hour(), **run_kwargs))
     try:
-        async with asyncio.timeout(GUARD):
+        async with asyncio.timeout(15):
             yield waits
     finally:
         qm.shutdown.set()
@@ -88,7 +89,7 @@ async def test_worker_budget_full_waits_full_timeout(
 
     await q.enqueue(["ep"] * 10, [None] * 10, [0] * 10)
     async with recorded(monkeypatch, q, qm, release, batch_size=2, max_concurrent_tasks=4) as waits:
-        assert (await first_wait_with(waits, 4)).timeout == HOUR
+        assert (await first_wait_with(waits, 4)).timeout == hour()
 
 
 async def test_entrypoint_limit_full_waits_full_timeout(
@@ -104,7 +105,7 @@ async def test_entrypoint_limit_full_waits_full_timeout(
 
     await q.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
     async with recorded(monkeypatch, q, qm, release) as waits:
-        assert (await first_wait_with(waits, 1)).timeout == HOUR
+        assert (await first_wait_with(waits, 1)).timeout == hour()
 
 
 async def test_notify_burst_wakes_saturated_worker_once(

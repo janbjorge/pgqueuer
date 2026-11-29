@@ -23,7 +23,9 @@ from pgqueuer.queries import EntrypointExecutionParameter
 from pgqueuer.types import CronEntrypoint, CronExpression
 from test.helpers import id_data_type, queries_for, simulate_legacy_serial
 
-SCHEMA = "pgq_iso"
+
+def schema() -> str:
+    return "pgq_iso"
 
 
 async def table_schemas(driver: db.Driver, table: str) -> set[str]:
@@ -51,12 +53,12 @@ async def enqueue_dequeue_round_trip(q: queries.Queries) -> None:
 async def test_search_path_install_upgrades_via_db_schema(apgdriver: db.Driver) -> None:
     """A legacy search_path install is addressable by setting db_schema to the same schema."""
     await queries.Queries(apgdriver).uninstall()
-    await apgdriver.execute(f"CREATE SCHEMA {SCHEMA};")
-    await apgdriver.execute(f"SET search_path TO {SCHEMA};")
+    await apgdriver.execute(f"CREATE SCHEMA {schema()};")
+    await apgdriver.execute(f"SET search_path TO {schema()};")
     await queries.Queries(apgdriver).install()
     await apgdriver.execute("SET search_path TO public;")
 
-    q = queries_for(apgdriver, DBSettings(db_schema=SCHEMA))
+    q = queries_for(apgdriver, DBSettings(db_schema=schema()))
     assert await q.has_table(q.qbe.settings.queue_table)
     await q.upgrade()
     await q.upgrade()
@@ -67,11 +69,11 @@ async def test_fresh_install_round_trip_in_schema(apgdriver: db.Driver) -> None:
     """install() creates the schema and a fully working queue isolated from public."""
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA, prefix="iso_")
+    settings = DBSettings(db_schema=schema(), prefix="iso_")
     q = queries_for(apgdriver, settings)
     await q.install()
 
-    assert await table_schemas(apgdriver, settings.queue_table) == {SCHEMA}
+    assert await table_schemas(apgdriver, settings.queue_table) == {schema()}
     await enqueue_dequeue_round_trip(q)
     key = CronExpressionEntrypoint(CronEntrypoint("sched_ep"), CronExpression("* * * * *"))
     await q.insert_schedule({key: timedelta(seconds=60)})
@@ -82,7 +84,7 @@ async def test_fresh_install_round_trip_in_schema(apgdriver: db.Driver) -> None:
     # The schema itself is left in place; it may hold unrelated objects.
     rows = await apgdriver.fetch(
         "SELECT 1 FROM pg_namespace WHERE nspname = $1",
-        SCHEMA,
+        schema(),
     )
     assert len(rows) == 1
 
@@ -95,7 +97,7 @@ async def test_dedupe_skip_infers_the_index_in_a_schema(apgdriver: db.Driver) ->
     """
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA, prefix="iso_")
+    settings = DBSettings(db_schema=schema(), prefix="iso_")
     q = queries_for(apgdriver, settings)
     await q.install()
 
@@ -109,18 +111,18 @@ async def test_widen_id_in_schema_with_prefix(apgdriver: db.Driver) -> None:
     """The widen-id migration targets the configured schema, not the search_path."""
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA, prefix="iso_")
+    settings = DBSettings(db_schema=schema(), prefix="iso_")
     q = queries_for(apgdriver, settings)
     await q.install()
 
     widened = [settings.queue_table, settings.statistics_table, settings.schedules_table]
     for table in widened:
-        await simulate_legacy_serial(apgdriver, table, schema=SCHEMA)
+        await simulate_legacy_serial(apgdriver, table, schema=schema())
 
     await q.upgrade()
 
     for table in widened:
-        assert await id_data_type(apgdriver, table, schema=SCHEMA) == "bigint"
+        assert await id_data_type(apgdriver, table, schema=schema()) == "bigint"
     await enqueue_dequeue_round_trip(q)
 
 
@@ -128,7 +130,7 @@ async def test_notify_channel_is_not_schema_qualified(apgdriver: db.Driver) -> N
     """With db_schema set, events still arrive on the bare channel with the bare table name."""
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA)
+    settings = DBSettings(db_schema=schema())
     q = queries_for(apgdriver, settings)
     await q.install()
 
@@ -148,7 +150,7 @@ async def test_notify_channel_is_not_schema_qualified(apgdriver: db.Driver) -> N
 async def test_schema_info_respects_db_schema(apgdriver: db.Driver) -> None:
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA)
+    settings = DBSettings(db_schema=schema())
     q = queries_for(apgdriver, settings)
     await q.install()
 
@@ -164,7 +166,7 @@ async def test_schema_info_respects_db_schema(apgdriver: db.Driver) -> None:
 async def test_dashboard_queries_respect_db_schema(apgdriver: db.Driver) -> None:
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA, prefix="iso_")
+    settings = DBSettings(db_schema=schema(), prefix="iso_")
     q = queries_for(apgdriver, settings)
     await q.install()
     (job_id,) = await q.enqueue("ep", None)
@@ -182,12 +184,12 @@ async def test_install_without_create_schema(apgdriver: db.Driver) -> None:
     """install(create_schema=False) requires a pre-existing schema."""
     await queries.Queries(apgdriver).uninstall()
 
-    settings = DBSettings(db_schema=SCHEMA)
+    settings = DBSettings(db_schema=schema())
     q = queries_for(apgdriver, settings)
 
     with pytest.raises(asyncpg.InvalidSchemaNameError):
         await q.install(create_schema=False)
 
-    await apgdriver.execute(f"CREATE SCHEMA {SCHEMA};")
+    await apgdriver.execute(f"CREATE SCHEMA {schema()};")
     await q.install(create_schema=False)
     assert await q.has_table(settings.queue_table)

@@ -1,7 +1,7 @@
 """A worker with free capacity and claimable work must claim it without waiting for its poll.
 
 Every worker here runs with a one-hour dequeue_timeout, so progress can only come from a
-NOTIFY or a computed short timeout (#1087, #1092). GUARD fires only when the worker stalls.
+NOTIFY or a computed short timeout (#1087, #1092). guard() fires only when the worker stalls.
 """
 
 from __future__ import annotations
@@ -27,9 +27,14 @@ from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
 from pgqueuer.types import JobId, OnFailure, QueueEntrypoint, QueueExecutionMode, QueueManagerId
 
-HOUR = timedelta(hours=1)
+
+def hour() -> timedelta:
+    return timedelta(hours=1)
+
+
 # Below pytest's 20 s per-test timeout, so a stall reports as a TimeoutError here.
-GUARD = 15
+def guard() -> asyncio.Timeout:
+    return asyncio.timeout(15)
 
 
 class Gate:
@@ -50,7 +55,7 @@ class Gate:
 
 @contextlib.asynccontextmanager
 async def worker(qm: QueueManager, gate: Gate, **run_kwargs: Any) -> AsyncIterator[None]:
-    task = asyncio.create_task(qm.run(dequeue_timeout=HOUR, **run_kwargs))
+    task = asyncio.create_task(qm.run(dequeue_timeout=hour(), **run_kwargs))
     try:
         yield
     finally:
@@ -73,7 +78,7 @@ async def freed_budget_slot_is_refilled(
         outcome()
 
     await q.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
-    async with asyncio.timeout(GUARD), worker(qm, gate, batch_size=1, max_concurrent_tasks=2):
+    async with guard(), worker(qm, gate, batch_size=1, max_concurrent_tasks=2):
         await gate.started.get()
         await gate.started.get()
         gate.finish.release()
@@ -139,7 +144,7 @@ async def test_entrypoint_slot_freed_on_one_worker_is_refilled(apgdriver: Driver
 
         await qa.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
         with patch.object(qb, "dequeue", idle_dequeue):
-            async with asyncio.timeout(GUARD), worker(a, gate):
+            async with guard(), worker(a, gate):
                 await gate.started.get()
                 async with worker(b, gate):
                     # B found the slot taken and heads for its wait.
@@ -177,7 +182,7 @@ async def notice_racing_the_probe_is_kept(q: RepositoryPort, driver: Driver) -> 
         return dequeue_timeout
 
     with patch.object(qm, "_effective_dequeue_timeout", stale_probe):
-        async with asyncio.timeout(GUARD), worker(qm, gate):
+        async with guard(), worker(qm, gate):
             await gate.started.get()
 
 
@@ -205,7 +210,7 @@ async def stale_slot_is_recovered(q: RepositoryPort) -> None:
         global_concurrency_limit=None,
         heartbeat_timeout=heartbeat_timeout,
     )
-    async with asyncio.timeout(GUARD), worker(qm, gate, heartbeat_timeout=heartbeat_timeout):
+    async with guard(), worker(qm, gate, heartbeat_timeout=heartbeat_timeout):
         assert await gate.started.get() == dead.id
 
 
@@ -246,8 +251,8 @@ async def drain_ends_when_last_job_end_races_the_check(q: RepositoryPort, driver
         await flushed.wait()
 
     with patch.object(qm, "_maybe_drain_shutdown", racing_check):
-        async with asyncio.timeout(GUARD):
-            await qm.run(dequeue_timeout=HOUR, mode=QueueExecutionMode.drain)
+        async with guard():
+            await qm.run(dequeue_timeout=hour(), mode=QueueExecutionMode.drain)
 
 
 async def test_drain_ends_when_last_job_end_races_the_check(apgdriver: Driver) -> None:
@@ -266,7 +271,7 @@ async def worker_holds_one_job(q: RepositoryPort) -> None:
     qm.entrypoint("ep")(gate.enter)
     await q.enqueue(["ep"] * 2, [None] * 2, [0] * 2)
 
-    async with asyncio.timeout(GUARD), worker(qm, gate, batch_size=1, max_concurrent_tasks=1):
+    async with guard(), worker(qm, gate, batch_size=1, max_concurrent_tasks=1):
         await gate.started.get()
         picked = sum(x.count for x in await q.queue_size() if x.status == "picked")
         assert picked == 1

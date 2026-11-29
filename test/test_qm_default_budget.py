@@ -2,7 +2,7 @@
 
 The check runs at the moment the worker first goes idle: its fetch loop has stopped
 claiming, so whatever it holds then is what it took. No assertion depends on timing;
-GUARD fires only on a hang.
+the 15 s timeout fires only on a hang.
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ from pgqueuer.ports import RepositoryPort
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
 
-DEFAULT_BUDGET = 100
-BACKLOG = DEFAULT_BUDGET + 50
-GUARD = 15
+
+def default_budget() -> int:
+    return 100
 
 
 async def claimed_when_first_idle(q: RepositoryPort) -> int:
@@ -51,23 +51,24 @@ async def claimed_when_first_idle(q: RepositoryPort) -> int:
 
     qm._effective_dequeue_timeout = first_idle
 
-    await q.enqueue(["ep"] * BACKLOG, [None] * BACKLOG, [0] * BACKLOG)
+    backlog = default_budget() + 50
+    await q.enqueue(["ep"] * backlog, [None] * backlog, [0] * backlog)
     task = asyncio.create_task(qm.run(dequeue_timeout=timedelta(hours=1)))
     try:
-        async with asyncio.timeout(GUARD):
+        async with asyncio.timeout(15):
             await idle.wait()
         return claimed
     finally:
         qm.shutdown.set()
-        for _ in range(BACKLOG):
+        for _ in range(backlog):
             release.release()
         await task
 
 
 async def test_default_run_claims_bounded_share(apgdriver: Driver) -> None:
-    assert await claimed_when_first_idle(Queries(apgdriver)) == DEFAULT_BUDGET
+    assert await claimed_when_first_idle(Queries(apgdriver)) == default_budget()
 
 
 async def test_default_run_claims_bounded_share_inmemory() -> None:
     queries = InMemoryQueries(driver=InMemoryDriver())
-    assert await claimed_when_first_idle(queries) == DEFAULT_BUDGET
+    assert await claimed_when_first_idle(queries) == default_budget()
