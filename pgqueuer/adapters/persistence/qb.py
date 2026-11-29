@@ -3,17 +3,11 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Generator, Mapping
 from datetime import timedelta
-from typing import ClassVar, assert_never
+from typing import ClassVar, NamedTuple, assert_never
 
 from pgqueuer.adapters.persistence import schema_ddl
-from pgqueuer.adapters.persistence.composer import ComposedQuery, QueryTemplate, SqlComposer
-from pgqueuer.adapters.persistence.dequeue import (
-    DequeueArgs,
-    DequeueCacheKey,
-    dequeue_shape,
-    due,
-    render_dequeue,
-)
+from pgqueuer.adapters.persistence.composer import ComposedQuery, SqlComposer
+from pgqueuer.adapters.persistence.dequeue import dequeue_limited_sql, dequeue_sql, due
 from pgqueuer.domain.schema.queue import dedupe_predicate
 from pgqueuer.domain.schema.statistics import UNIQUE_COUNT_KEY
 from pgqueuer.domain.settings import (
@@ -216,10 +210,18 @@ class QueryBuilderEnvironment:
         return "\n\n".join(statements)
 
 
+class DequeueTextKey(NamedTuple):
+    """Which dequeue text a call needs; the batch size is part of the text."""
+
+    limited: bool
+    budget: bool
+    batch_size: int
+
+
 @dataclasses.dataclass
 class QueryQueueBuilder:
     settings: DBSettings
-    dequeue_templates: dict[DequeueCacheKey, QueryTemplate[DequeueArgs]] = dataclasses.field(
+    dequeue_texts: dict[DequeueTextKey, str] = dataclasses.field(
         init=False,
         repr=False,
         compare=False,
@@ -242,21 +244,28 @@ class QueryQueueBuilder:
     ) -> ComposedQuery:
         """Bind the call to the dequeue statement of the gates it needs.
 
-        The statement is rendered once per shape and batch size, because dequeue
+        The statement is rendered once per variant and batch size, because dequeue
         runs every busy-loop iteration; the arguments are read fresh on every call.
         """
-        args = DequeueArgs(
-            batch_size=batch_size,
-            entrypoints=entrypoints,
-            concurrency_limits=concurrency_limits,
-            queue_manager_id=queue_manager_id,
-            global_concurrency_limit=global_concurrency_limit,
-            heartbeat_timeout=heartbeat_timeout,
-        )
-        key = DequeueCacheKey(dequeue_shape(args), batch_size)
-        if key not in self.dequeue_templates:
-            self.dequeue_templates[key] = render_dequeue(self.qualified, key)
-        return self.dequeue_templates[key].bind(args)
+        if len(entrypoints) != len(concurrency_limits):
+            raise ValueError("entrypoints and concurrency_limits must be the same length")
+        # batch_size is rendered into the SQL text, where a bool would render as True.
+        if isinstance(batch_size, bool) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+
+        limited = any(limit > 0 for limit in concurrency_limits)
+        budget = global_concurrency_limit is not None
+        key = DequeueTextKey(limited, budget, batch_size)
+        if key not in self.dequeue_texts:
+            render = dequeue_limited_sql if limited else dequeue_sql
+            self.dequeue_texts[key] = render(self.qualified, batch_size, budget=budget)
+
+        args: list[object] = [entrypoints, queue_manager_id, heartbeat_timeout]
+        if limited:
+            args.append(concurrency_limits)
+        if budget:
+            args.append(global_concurrency_limit)
+        return ComposedQuery(sql=self.dequeue_texts[key], args=tuple(args))
 
     def build_has_queued_work(self) -> str:
         return f"""

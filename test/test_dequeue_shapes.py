@@ -1,7 +1,7 @@
 """Dequeue SQL shape follows the concurrency gates in use.
 
 The rendered SQL of every shape is snapshotted under test/query_shapes/ so a
-change to the composition machinery shows up in review as a plain SQL diff.
+change to the dequeue functions shows up in review as a plain SQL diff.
 Regenerate after an intended change with:
 
     PGQUEUER_UPDATE_SNAPSHOTS=1 uv run pytest test/test_dequeue_shapes.py
@@ -22,7 +22,6 @@ import pytest
 from pgqueuer import db, queries
 from pgqueuer.adapters.persistence import qb
 from pgqueuer.adapters.persistence.composer import ComposedQuery
-from pgqueuer.adapters.persistence.dequeue import DequeueArgs, DequeueShape, dequeue_shape
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
@@ -58,20 +57,20 @@ def update_snapshots() -> bool:
 
 
 @pytest.mark.parametrize(
-    ("concurrency_limits", "global_limit", "expected"),
+    ("concurrency_limits", "global_limit", "snapshot"),
     [
-        ([0], None, DequeueShape.no_gates),
-        ([0, 2], None, DequeueShape.entrypoint_gate),
-        ([0], 3, DequeueShape.global_gate),
-        ([2], 3, DequeueShape.both_gates),
+        ([0], None, "no_gates"),
+        ([0, 2], None, "entrypoint_gate"),
+        ([0], 3, "global_gate"),
+        ([2], 3, "both_gates"),
     ],
 )
 def test_dequeue_shape_follows_the_configured_gates(
     concurrency_limits: list[int],
     global_limit: int | None,
-    expected: DequeueShape,
+    snapshot: str,
 ) -> None:
-    args = DequeueArgs(
+    query = pinned_builder().build_dequeue_query(
         batch_size=10,
         entrypoints=[QueueEntrypoint(f"ep{i}") for i in range(len(concurrency_limits))],
         concurrency_limits=concurrency_limits,
@@ -79,20 +78,20 @@ def test_dequeue_shape_follows_the_configured_gates(
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
-    assert dequeue_shape(args) is expected
+    assert query.sql + "\n" == (SNAPSHOT_DIR / f"dequeue_{snapshot}.sql").read_text()
 
 
 @pytest.mark.parametrize(
     ("shape", "concurrency_limit", "global_limit"),
     [
-        (DequeueShape.no_gates, 0, None),
-        (DequeueShape.entrypoint_gate, 2, None),
-        (DequeueShape.global_gate, 0, 3),
-        (DequeueShape.both_gates, 2, 3),
+        ("no_gates", 0, None),
+        ("entrypoint_gate", 2, None),
+        ("global_gate", 0, 3),
+        ("both_gates", 2, 3),
     ],
 )
 def test_dequeue_sql_matches_snapshot(
-    shape: DequeueShape,
+    shape: str,
     concurrency_limit: int,
     global_limit: int | None,
 ) -> None:
@@ -101,7 +100,7 @@ def test_dequeue_sql_matches_snapshot(
     placeholders = {int(n) for n in re.findall(r"\$(\d+)", query.sql)}
     assert placeholders == set(range(1, len(query.args) + 1))
 
-    path = SNAPSHOT_DIR / f"dequeue_{shape.value}.sql"
+    path = SNAPSHOT_DIR / f"dequeue_{shape}.sql"
     expected = query.sql + "\n"
     if update_snapshots():
         path.write_text(expected)
@@ -126,7 +125,7 @@ def test_dequeue_template_cache_is_not_part_of_the_builder_value() -> None:
     builder = pinned_builder()
     compose(2, 3, builder)
     assert builder == pinned_builder()
-    assert "dequeue_templates" not in repr(builder)
+    assert "dequeue_texts" not in repr(builder)
 
 
 def test_dequeue_args_are_rebound_every_call() -> None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import NamedTuple
 
 import pytest
 
@@ -9,16 +8,10 @@ from pgqueuer.adapters.persistence.composer import (
     ComposedQuery,
     Cte,
     SqlComposer,
-    TemplateComposer,
     block,
     render_cte,
     render_statement,
 )
-
-
-class Request(NamedTuple):
-    limit: int
-    tags: list[str]
 
 
 def test_bind_numbers_placeholders_in_order() -> None:
@@ -155,19 +148,6 @@ def test_render_rejects_a_cte_defined_twice() -> None:
     # Shape variants share a CTE name; rendering both would be invalid SQL.
     with pytest.raises(ValueError, match="defined twice"):
         render_statement([Cte("available", "SELECT 1"), Cte("available", "SELECT 2")], "SELECT 1")
-
-
-def test_template_reads_each_param_from_the_call_args() -> None:
-    composer = TemplateComposer[Request]()
-    tags = composer.param(lambda request: request.tags)
-    limit = composer.param(lambda request: request.limit)
-    template = composer.render(
-        [Cte("ready", f"SELECT id FROM jobs WHERE tag = ANY({tags})")],
-        f"SELECT * FROM ready LIMIT {limit}",
-    )
-    assert template.sql.endswith("SELECT * FROM ready LIMIT $2")
-    assert template.bind(Request(limit=5, tags=["a"])).args == (["a"], 5)
-    assert template.bind(Request(limit=7, tags=["b"])).args == (["b"], 7)
 
 
 def test_composed_query_is_immutable() -> None:
