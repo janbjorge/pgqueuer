@@ -10,9 +10,6 @@ from pgqueuer.core.listeners import initialize_notice_event_listener
 from pgqueuer.domain import models, types
 from pgqueuer.ports.driver import Driver
 
-KEEPALIVE_SECONDS = 15.0
-SUBSCRIBER_QUEUE_SIZE = 8
-
 
 @dataclasses.dataclass
 class Broadcaster:
@@ -47,13 +44,13 @@ class Broadcaster:
 
     async def stream(self) -> AsyncGenerator[str, None]:
         """Yield SSE frames for one subscriber; keepalive comments bridge quiet spells."""
-        queue = asyncio.Queue[str](maxsize=SUBSCRIBER_QUEUE_SIZE)
+        queue = asyncio.Queue[str](maxsize=8)
         self.subscribers.add(queue)
         try:
             yield "retry: 3000\n\n"
             while True:
                 try:
-                    async with asyncio.timeout(KEEPALIVE_SECONDS):
+                    async with asyncio.timeout(15.0):
                         event = await queue.get()
                 except TimeoutError:
                     yield ": keepalive\n\n"

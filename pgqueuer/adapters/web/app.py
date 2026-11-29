@@ -13,7 +13,7 @@ except ImportError as e:
 from pgqueuer.adapters.connections import create_asyncpg_pool
 from pgqueuer.adapters.drivers.asyncpg import AsyncpgPoolDriver
 from pgqueuer.adapters.persistence import queries
-from pgqueuer.adapters.web.auth import PASSWORD_ENV, USER_ENV, create_basic_auth_dependency
+from pgqueuer.adapters.web.auth import create_basic_auth_dependency, password_env, user_env
 from pgqueuer.adapters.web.routes import create_web_router
 from pgqueuer.adapters.web.sse import Broadcaster
 from pgqueuer.core import logconfig
@@ -60,8 +60,8 @@ def create_web_app(
             "Anyone who can reach it can browse the queue and mutate it via "
             "POST /jobs/{id}/cancel and POST /jobs/requeue. "
             "Set %s and %s to enable HTTP Basic auth.",
-            USER_ENV,
-            PASSWORD_ENV,
+            user_env(),
+            password_env(),
         )
 
     app = FastAPI(title="pgqueuer dashboard", lifespan=lifespan)
