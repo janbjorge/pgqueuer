@@ -6,8 +6,8 @@ from datetime import timedelta
 from typing import ClassVar, NamedTuple, assert_never
 
 from pgqueuer.adapters.persistence import schema_ddl
-from pgqueuer.adapters.persistence.composer import ComposedQuery, SqlComposer
 from pgqueuer.adapters.persistence.dequeue import dequeue_limited_sql, dequeue_sql, due
+from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.domain.schema.queue import dedupe_predicate
 from pgqueuer.domain.schema.statistics import unique_count_key
 
@@ -160,22 +160,20 @@ class QueryBuilderEnvironment:
 
         to_regclass finds a name as ALTER TABLE does, and takes no lock on the table.
         """
-        composer = SqlComposer()
-        names = composer.bind(
-            [
-                self.qualified.queue_table,
-                self.qualified.queue_table_log,
-                self.qualified.statistics_table,
-                self.qualified.schedules_table,
-            ]
-        )
-        return composer.render(
-            [],
-            f"""
-            SELECT name, tbl.relpersistence = 'u' AS unlogged
-            FROM unnest({names}::text[]) AS name
-            JOIN pg_class tbl ON tbl.oid = to_regclass(name)
+        return ComposedQuery(
+            sql="""
+                SELECT name, tbl.relpersistence = 'u' AS unlogged
+                FROM unnest($1::text[]) AS name
+                JOIN pg_class tbl ON tbl.oid = to_regclass(name)
             """,
+            args=(
+                [
+                    self.qualified.queue_table,
+                    self.qualified.queue_table_log,
+                    self.qualified.statistics_table,
+                    self.qualified.schedules_table,
+                ],
+            ),
         )
 
     def autovacuum_settings(self) -> dict[str, Mapping[str, str]]:
@@ -451,28 +449,16 @@ class QueryQueueBuilder:
         limit: int | None,
         last: timedelta | None,
     ) -> ComposedQuery:
-        """Read recent statistics rows; an unset limit/last elides its clause."""
-        composer = SqlComposer()
-
-        window = ""
-        if last is not None:
-            bound_last = composer.bind(last)
-            window = f"WHERE created > NOW() - {bound_last}::interval"
-
-        cap = ""
-        if limit is not None:
-            bound_limit = composer.bind(limit)
-            cap = f"LIMIT {bound_limit}"
-
-        return composer.render(
-            [],
-            f"""
+        """Read recent statistics rows. $1 window (NULL = every row), $2 row cap (NULL = no cap)."""
+        return ComposedQuery(
+            sql=f"""
                 SELECT count, created, entrypoint, priority, status
                 FROM {self.qualified.statistics_table}
-                {window}
+                WHERE $1::interval IS NULL OR created > NOW() - $1::interval
                 ORDER BY id DESC
-                {cap}
+                LIMIT $2::bigint
             """,
+            args=(last, limit),
         )
 
     def build_update_heartbeat_query(self) -> str:

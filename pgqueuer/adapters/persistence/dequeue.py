@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pgqueuer.adapters.persistence.composer import block
+import textwrap
+
 from pgqueuer.domain.settings import QualifiedNames
 
 
@@ -10,6 +11,14 @@ def due(alias: str = "") -> str:
     """The one predicate for a job whose ``execute_after`` has been reached."""
     column = f"{alias}.execute_after" if alias else "execute_after"
     return f"{column} <= NOW()"
+
+
+def block(sql: str) -> str:
+    """Dedent a SQL block and drop the lines an inapplicable clause left empty."""
+    # dedent ignores whitespace-only lines when measuring the common prefix, so
+    # the line an elided clause leaves behind cannot drag the whole block left.
+    lines = textwrap.dedent(sql).splitlines()
+    return "\n".join(line for line in lines if line.strip())
 
 
 def statement(*ctes: str) -> str:

@@ -28,6 +28,6 @@ ON CONFLICT (priority, date_trunc('sec'::text, timezone('UTC'::text, created)), 
 -- statement 2
 SELECT count, created, entrypoint, priority, status
 FROM pgqueuer_statistics
-WHERE created > NOW() - $1::interval
+WHERE $1::interval IS NULL OR created > NOW() - $1::interval
 ORDER BY id DESC
-LIMIT $2
+LIMIT $2::bigint

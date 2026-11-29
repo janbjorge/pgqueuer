@@ -244,8 +244,8 @@ for jobs: row-lock claim plus heartbeat-based staleness recovery (ADR-0022).
 ## Sub-models
 
 - [Dequeue composition model](dequeue-composition.md): how the claim
-  statement is assembled from the concurrency gates in use, with the
-  shapes, bind order, invariants, and guarding tests (ADR-0024).
+  statement is chosen from the concurrency gates in use, with the
+  variants, bind order, invariants, and guarding tests (ADR-0027).
 - [Schema manifest model](schema-manifest.md): the objects an
   installation declares, how they depend on each other, and how a worker
   turns that declaration into a startup verdict (ADR-0025).

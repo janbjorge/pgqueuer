@@ -186,8 +186,7 @@ pgqueuer/
     persistence/
       queries.py              # Queries class (implements all repository ports)
       qb.py                   # SQL query builders
-      dequeue.py              # Dequeue statement, one method per CTE
-      composer.py             # SQL composers and CTE rendering
+      dequeue.py              # Dequeue statement text, two plain functions
       query_helpers.py        # Parameter normalization
     inmemory/
       driver.py               # InMemoryDriver

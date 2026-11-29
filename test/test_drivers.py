@@ -9,13 +9,13 @@ import asyncpg
 import psycopg
 import pytest
 
-from pgqueuer.adapters.persistence.composer import ComposedQuery
 from pgqueuer.adapters.persistence.qb import (
     DBSettings,
     QueryBuilderEnvironment,
     QueryQueueBuilder,
     QuerySchedulerBuilder,
 )
+from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.core.listeners import (
     PGNoticeEventListener,
     default_event_router,
