@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Generator
 from http import HTTPStatus
-from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 from flask.testing import FlaskClient
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from examples.flask_sync_usage import create_app
 

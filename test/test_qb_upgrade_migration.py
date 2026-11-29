@@ -12,25 +12,6 @@ from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import Channel
 from test.helpers import id_data_type, queries_for, simulate_legacy_serial
 
-# Object names sharing no substring with the defaults: if any migration
-# statement hardcoded a default name, upgrading this schema would miss its
-# tables (the default schema is dropped first) and the test would fail.
-CUSTOM = DBSettings(
-    channel=Channel("acme_ch"),
-    function="acme_fn_changed",
-    statistics_table="acme_stats",
-    queue_status_type="acme_status",
-    queue_table="acme_jobs",
-    queue_table_log="acme_jobs_log",
-    trigger="acme_tg_changed",
-    schedules_table="acme_schedules",
-)
-CUSTOM_WIDENED_TABLES = [
-    CUSTOM.queue_table,
-    CUSTOM.statistics_table,
-    CUSTOM.schedules_table,
-]
-
 
 async def test_upgrade_reruns_cleanly_on_current_schema(apgdriver: db.Driver) -> None:
     """pgq upgrade is idempotent: re-running on an up-to-date schema is a no-op that still works."""
@@ -45,18 +26,36 @@ async def test_upgrade_reruns_cleanly_on_current_schema(apgdriver: db.Driver) ->
 
 async def test_upgrade_targets_configured_names(apgdriver: db.Driver) -> None:
     """The migration operates on the configured (prefixed) names, not hardcoded defaults."""
+    # Object names sharing no substring with the defaults: if any migration
+    # statement hardcoded a default name, upgrading this schema would miss its
+    # tables (the default schema is dropped first) and the test would fail.
+    custom = DBSettings(
+        channel=Channel("acme_ch"),
+        function="acme_fn_changed",
+        statistics_table="acme_stats",
+        queue_status_type="acme_status",
+        queue_table="acme_jobs",
+        queue_table_log="acme_jobs_log",
+        trigger="acme_tg_changed",
+        schedules_table="acme_schedules",
+    )
+    custom_widened_tables = [
+        custom.queue_table,
+        custom.statistics_table,
+        custom.schedules_table,
+    ]
     # Drop the default schema so a leaked default name would fail loudly rather
     # than silently hit the template's default-named tables.
     await queries.Queries(apgdriver).uninstall()
 
-    q = queries_for(apgdriver, CUSTOM)
+    q = queries_for(apgdriver, custom)
     await q.install()
-    for table in CUSTOM_WIDENED_TABLES:
+    for table in custom_widened_tables:
         await simulate_legacy_serial(apgdriver, table)
 
     await q.upgrade()
 
-    for table in CUSTOM_WIDENED_TABLES:
+    for table in custom_widened_tables:
         assert await id_data_type(apgdriver, table) == "bigint"
     # The prefixed queue is fully usable after migrating.
     ids = await q.enqueue(["ep"], [b"x"], [0])

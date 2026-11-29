@@ -14,14 +14,22 @@ from pgqueuer.adapters.persistence import qb
 from pgqueuer.adapters.persistence.query_helpers import cell
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 
-QUEUE_TABLE = qb.DBSettings().queue_table
-EP_PRIO_ID_IDX = f"{QUEUE_TABLE}_ep_prio_id_idx"
-EP_EA_IDX = f"{QUEUE_TABLE}_ep_ea_idx"
 
-ENTRYPOINT_NAMES = ["a", "b", "c", "d"]
-ENTRYPOINTS = [QueueEntrypoint(name) for name in ENTRYPOINT_NAMES]
+def queue_table() -> str:
+    return qb.DBSettings().queue_table
+
+
+def entrypoint_names() -> list[str]:
+    return ["a", "b", "c", "d"]
+
+
+def entrypoints() -> list[QueueEntrypoint]:
+    return [QueueEntrypoint(name) for name in entrypoint_names()]
+
+
 # Large enough that the planner prefers the index over a Seq Scan.
-SEED = 3000
+def seed_rows() -> int:
+    return 3000
 
 
 def _flatten(node: dict[str, Any]) -> list[dict[str, Any]]:
@@ -57,33 +65,42 @@ async def _analyze_nodes(driver: db.Driver, sql: str, *args: object) -> list[dic
 
 async def _seed(driver: db.Driver) -> queries.Queries:
     q = queries.Queries(driver)
-    eps = [ENTRYPOINT_NAMES[i % len(ENTRYPOINT_NAMES)] for i in range(SEED)]
-    await q.enqueue(eps, [None] * SEED, [i % 7 for i in range(SEED)])
-    await driver.execute(f"ANALYZE {QUEUE_TABLE};")
+    names = entrypoint_names()
+    eps = [names[i % len(names)] for i in range(seed_rows())]
+    await q.enqueue(eps, [None] * seed_rows(), [i % 7 for i in range(seed_rows())])
+    await driver.execute(f"ANALYZE {queue_table()};")
     return q
 
 
 # Bulk backlog large enough that a regressed global scan is unmistakable next to a
 # proportional per-entrypoint plan. Raw INSERT (not enqueue) keeps seeding cheap.
-BULK_ROWS = 50_000
-BULK_EPS = 8
-BATCH = 10
+def bulk_rows() -> int:
+    return 50_000
+
+
+def bulk_eps() -> int:
+    return 8
+
+
+def batch() -> int:
+    return 10
 
 
 async def _bulk_seed(driver: db.Driver, rows: int, n_eps: int) -> None:
-    await driver.execute(f"TRUNCATE {QUEUE_TABLE};")
+    await driver.execute(f"TRUNCATE {queue_table()};")
     await driver.execute(
         f"""
-        INSERT INTO {QUEUE_TABLE} (priority, entrypoint, status, execute_after)
+        INSERT INTO {queue_table()} (priority, entrypoint, status, execute_after)
         SELECT g % 32, 'ep_' || (g % {n_eps}), 'queued', NOW() - interval '1 second'
         FROM generate_series(1, {rows}) g;
         """
     )
-    await driver.execute(f"ANALYZE {QUEUE_TABLE};")
+    await driver.execute(f"ANALYZE {queue_table()};")
 
 
 def _queue_scans(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [n for n in nodes if n.get("Relation Name") == QUEUE_TABLE]
+    table = queue_table()
+    return [n for n in nodes if n.get("Relation Name") == table]
 
 
 def _rows_scanned(nodes: list[dict[str, Any]]) -> int:
@@ -106,15 +123,16 @@ def _scan_summary(nodes: list[dict[str, Any]]) -> list[tuple[object, ...]]:
 # Every dequeue shape: capacity-gated shapes render `LIMIT LEAST(batch, remaining)`
 # in the LATERAL, ungated ones a plain `LIMIT batch` — the planner must stay on the
 # partial index for both variants.
-DEQUEUE_SHAPES = [
-    pytest.param(0, None, id="no_gates"),
-    pytest.param(1000, None, id="entrypoint_gate"),
-    pytest.param(0, 1000, id="global_gate"),
-    pytest.param(1000, 1000, id="both_gates"),
-]
+def dequeue_shapes() -> list[object]:
+    return [
+        pytest.param(0, None, id="no_gates"),
+        pytest.param(1000, None, id="entrypoint_gate"),
+        pytest.param(0, 1000, id="global_gate"),
+        pytest.param(1000, 1000, id="both_gates"),
+    ]
 
 
-@pytest.mark.parametrize(("concurrency_limit", "global_limit"), DEQUEUE_SHAPES)
+@pytest.mark.parametrize(("concurrency_limit", "global_limit"), dequeue_shapes())
 async def test_dequeue_uses_entrypoint_priority_index(
     apgdriver: db.Driver,
     concurrency_limit: int,
@@ -124,20 +142,21 @@ async def test_dequeue_uses_entrypoint_priority_index(
     q = await _seed(apgdriver)
     query = q.qbq.build_dequeue_query(
         batch_size=10,
-        entrypoints=ENTRYPOINTS,
-        concurrency_limits=[concurrency_limit] * len(ENTRYPOINTS),
+        entrypoints=entrypoints(),
+        concurrency_limits=[concurrency_limit] * len(entrypoints()),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
     nodes = await _plan_nodes(apgdriver, query.sql, *query.args)
+    ep_prio_id_idx = f"{queue_table()}_ep_prio_id_idx"
     used = [
         n
         for n in nodes
-        if "Index" in (n.get("Node Type") or "") and n.get("Index Name") == EP_PRIO_ID_IDX
+        if "Index" in (n.get("Node Type") or "") and n.get("Index Name") == ep_prio_id_idx
     ]
     assert used, (
-        f"dequeue plan no longer uses {EP_PRIO_ID_IDX}; "
+        f"dequeue plan no longer uses {ep_prio_id_idx}; "
         f"nodes={[(n.get('Node Type'), n.get('Index Name')) for n in nodes]}"
     )
 
@@ -146,15 +165,16 @@ async def test_next_deferred_eta_uses_execute_after_index(apgdriver: db.Driver) 
     """next_deferred_eta reads the (entrypoint, execute_after) index with a LIMIT (#668)."""
     q = await _seed(apgdriver)
     await q.enqueue(
-        ENTRYPOINT_NAMES,
-        [None] * len(ENTRYPOINTS),
-        [0] * len(ENTRYPOINTS),
-        [timedelta(seconds=60)] * len(ENTRYPOINTS),
+        entrypoint_names(),
+        [None] * len(entrypoints()),
+        [0] * len(entrypoints()),
+        [timedelta(seconds=60)] * len(entrypoints()),
     )
-    await apgdriver.execute(f"ANALYZE {QUEUE_TABLE};")
-    nodes = await _plan_nodes(apgdriver, q.qbq.build_next_deferred_eta_query(), ENTRYPOINTS)
-    assert any(n.get("Index Name") == EP_EA_IDX for n in nodes), (
-        f"eta plan no longer uses {EP_EA_IDX}; "
+    await apgdriver.execute(f"ANALYZE {queue_table()};")
+    nodes = await _plan_nodes(apgdriver, q.qbq.build_next_deferred_eta_query(), entrypoints())
+    ep_ea_idx = f"{queue_table()}_ep_ea_idx"
+    assert any(n.get("Index Name") == ep_ea_idx for n in nodes), (
+        f"eta plan no longer uses {ep_ea_idx}; "
         f"nodes={[(n.get('Node Type'), n.get('Index Name')) for n in nodes]}"
     )
     assert any(n.get("Node Type") == "Limit" for n in nodes), "eta lost its LIMIT shape"
@@ -165,15 +185,15 @@ async def test_next_deferred_eta_reads_one_row_per_entrypoint(apgdriver: db.Driv
     q = queries.Queries(apgdriver)
     await apgdriver.execute(
         f"""
-        INSERT INTO {QUEUE_TABLE} (priority, entrypoint, status, execute_after)
+        INSERT INTO {queue_table()} (priority, entrypoint, status, execute_after)
         SELECT 0, 'a', 'queued', NOW() + g * interval '1 second'
-        FROM generate_series(1, {SEED}) g;
+        FROM generate_series(1, {seed_rows()}) g;
         """
     )
-    await apgdriver.execute(f"ANALYZE {QUEUE_TABLE};")
-    nodes = await _analyze_nodes(apgdriver, q.qbq.build_next_deferred_eta_query(), ENTRYPOINTS)
+    await apgdriver.execute(f"ANALYZE {queue_table()};")
+    nodes = await _analyze_nodes(apgdriver, q.qbq.build_next_deferred_eta_query(), entrypoints())
     scanned = _rows_scanned(nodes)
-    assert scanned <= len(ENTRYPOINTS), (
+    assert scanned <= len(entrypoints()), (
         f"eta scanned {scanned} rows; one per entrypoint expected. nodes={_scan_summary(nodes)}"
     )
 
@@ -181,14 +201,14 @@ async def test_next_deferred_eta_reads_one_row_per_entrypoint(apgdriver: db.Driv
 async def test_has_queued_work_is_existence_probe(apgdriver: db.Driver) -> None:
     """has_queued_work keeps its LIMIT 1 existence shape, not a full COUNT(*) (#668)."""
     q = await _seed(apgdriver)
-    nodes = await _plan_nodes(apgdriver, q.qbq.build_has_queued_work(), ENTRYPOINTS)
+    nodes = await _plan_nodes(apgdriver, q.qbq.build_has_queued_work(), entrypoints())
     assert any(n.get("Node Type") == "Limit" for n in nodes), (
         "has_queued_work lost its LIMIT 1 existence-probe shape; "
         f"nodes={[n.get('Node Type') for n in nodes]}"
     )
 
 
-@pytest.mark.parametrize(("concurrency_limit", "global_limit"), DEQUEUE_SHAPES)
+@pytest.mark.parametrize(("concurrency_limit", "global_limit"), dequeue_shapes())
 async def test_dequeue_plan_scans_proportional_to_batch(
     apgdriver: db.Driver,
     concurrency_limit: int,
@@ -199,13 +219,13 @@ async def test_dequeue_plan_scans_proportional_to_batch(
     The gated shapes matter most: their worker_load/picked probes must stay on
     index scans, or every production dequeue walks the backlog.
     """
-    await _bulk_seed(apgdriver, BULK_ROWS, BULK_EPS)
+    await _bulk_seed(apgdriver, bulk_rows(), bulk_eps())
     q = queries.Queries(apgdriver)
-    eps = [QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)]
+    eps = [QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())]
     query = q.qbq.build_dequeue_query(
-        batch_size=BATCH,
+        batch_size=batch(),
         entrypoints=eps,
-        concurrency_limits=[concurrency_limit] * BULK_EPS,
+        concurrency_limits=[concurrency_limit] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
@@ -215,14 +235,14 @@ async def test_dequeue_plan_scans_proportional_to_batch(
     # Matches "Seq Scan" and "Parallel Seq Scan" — any full-table walk.
     seq = [n for n in _queue_scans(nodes) if (n.get("Node Type") or "").endswith("Seq Scan")]
     assert not seq, (
-        f"dequeue fell back to a Seq Scan on {QUEUE_TABLE}; nodes={_scan_summary(nodes)}"
+        f"dequeue fell back to a Seq Scan on {queue_table()}; nodes={_scan_summary(nodes)}"
     )
 
     scanned = _rows_scanned(nodes)
-    row_bound = BULK_EPS * BATCH * 4
+    row_bound = bulk_eps() * batch() * 4
     assert scanned <= row_bound, (
         f"dequeue scanned {scanned} rows (bound {row_bound}); a proportional plan reads "
-        f"~entrypoints*batch, a regressed global scan reads ~{BULK_ROWS}. "
+        f"~entrypoints*batch, a regressed global scan reads ~{bulk_rows()}. "
         f"nodes={_scan_summary(nodes)}"
     )
 
@@ -233,36 +253,36 @@ async def test_dequeue_gate_skips_saturated_entrypoints(
     global_limit: int | None,
 ) -> None:
     """Saturated entrypoints are gated out by the CTE, not by scanning their queued rows (#668)."""
-    await _bulk_seed(apgdriver, BULK_ROWS, BULK_EPS)
+    await _bulk_seed(apgdriver, bulk_rows(), bulk_eps())
     # One picked job per entrypoint puts each at concurrency_limit=1, so the
     # `available` CTE empties and the per-entrypoint LATERAL is never entered.
     await apgdriver.execute(
         f"""
-        INSERT INTO {QUEUE_TABLE}
+        INSERT INTO {queue_table()}
             (priority, entrypoint, status, execute_after, queue_manager_id, heartbeat)
-        SELECT 31, 'ep_' || (e % {BULK_EPS}), 'picked', NOW() - interval '1 second',
+        SELECT 31, 'ep_' || (e % {bulk_eps()}), 'picked', NOW() - interval '1 second',
                gen_random_uuid(), NOW()
-        FROM generate_series(1, {BULK_EPS}) e;
+        FROM generate_series(1, {bulk_eps()}) e;
         """
     )
-    await apgdriver.execute(f"ANALYZE {QUEUE_TABLE};")
+    await apgdriver.execute(f"ANALYZE {queue_table()};")
 
     q = queries.Queries(apgdriver)
-    eps = [QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)]
+    eps = [QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())]
     query = q.qbq.build_dequeue_query(
-        batch_size=BATCH,
+        batch_size=batch(),
         entrypoints=eps,
-        concurrency_limits=[1] * BULK_EPS,
+        concurrency_limits=[1] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
     nodes = await _analyze_nodes(apgdriver, query.sql, *query.args)
 
-    # Only the picked aggregate and stale probe touch the table (~BULK_EPS rows each);
+    # Only the picked aggregate and stale probe touch the table (~bulk_eps() rows each);
     # the queued LATERAL must read nothing because every entrypoint is gated out.
     scanned = _rows_scanned(nodes)
-    bound = BULK_EPS * 4
+    bound = bulk_eps() * 4
     assert scanned <= bound, (
         f"saturated-gate dequeue scanned {scanned} queue rows (bound {bound}); "
         f"the concurrency gate should exclude every entrypoint before the LATERAL fires. "
@@ -282,28 +302,25 @@ async def test_dequeue_plan_is_independent_of_concurrency_limit(
     that: _rows_scanned counts only queue-table scans, so it stays flat while
     generated rows explode.
     """
-    await _bulk_seed(apgdriver, BULK_ROWS, BULK_EPS)
+    await _bulk_seed(apgdriver, bulk_rows(), bulk_eps())
     q = queries.Queries(apgdriver)
-    eps = [QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)]
+    eps = [QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())]
     query = q.qbq.build_dequeue_query(
-        batch_size=BATCH,
+        batch_size=batch(),
         entrypoints=eps,
-        concurrency_limits=[concurrency_limit] * BULK_EPS,
+        concurrency_limits=[concurrency_limit] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=None,
         heartbeat_timeout=timedelta(seconds=30),
     )
     nodes = await _analyze_nodes(apgdriver, query.sql, *query.args)
     produced = sum(round((n.get("Actual Rows") or 0) * (n.get("Actual Loops") or 1)) for n in nodes)
-    bound = BULK_EPS * BATCH * 40
+    bound = bulk_eps() * batch() * 40
     assert produced <= bound, (
         f"dequeue produced {produced} rows at concurrency_limit={concurrency_limit} "
         f"(bound {bound}); slot bookkeeping is scaling with the limit rather than "
         f"the batch. nodes={_scan_summary(nodes)}"
     )
-
-
-PICKED_ROWS = 20_000
 
 
 async def _dequeue_picked_backlog(driver: db.Driver, stale: int) -> tuple[set[object], int]:
@@ -313,19 +330,19 @@ async def _dequeue_picked_backlog(driver: db.Driver, stale: int) -> tuple[set[ob
     """
     await driver.execute(
         f"""
-        INSERT INTO {QUEUE_TABLE} (priority, entrypoint, status)
-        SELECT 0, 'ep_' || (g % {BULK_EPS}), 'picked'
-        FROM generate_series(1, {PICKED_ROWS}) g;
+        INSERT INTO {queue_table()} (priority, entrypoint, status)
+        SELECT 0, 'ep_' || (g % {bulk_eps()}), 'picked'
+        FROM generate_series(1, 20000) g;
         """
     )
     await driver.execute(
-        f"UPDATE {QUEUE_TABLE} SET heartbeat = NOW() - interval '1 hour' WHERE id <= {stale};"
+        f"UPDATE {queue_table()} SET heartbeat = NOW() - interval '1 hour' WHERE id <= {stale};"
     )
-    await driver.execute(f"ANALYZE {QUEUE_TABLE};")
+    await driver.execute(f"ANALYZE {queue_table()};")
     query = queries.Queries(driver).qbq.build_dequeue_query(
-        batch_size=BATCH,
-        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)],
-        concurrency_limits=[0] * BULK_EPS,
+        batch_size=batch(),
+        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())],
+        concurrency_limits=[0] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=None,
         heartbeat_timeout=timedelta(seconds=30),
@@ -353,30 +370,28 @@ async def test_dequeue_stale_scan_finds_stale_jobs(apgdriver: db.Driver) -> None
     assert read < 100, f"dequeue read {read} rows to find 3 stale jobs"
 
 
-STATS_TABLE = qb.DBSettings().statistics_table
-STATS_CREATED_IDX = f"{STATS_TABLE}_created"
-# A minute apart, so 200k rows span about 139 days of history.
-HISTORY_ROWS = 200_000
-
-
 async def test_throughput_timeseries_range_scans_created(apgdriver: db.Driver) -> None:
     """The window is read through the created index, not by walking the history."""
+    stats_table = qb.DBSettings().statistics_table
+    stats_created_idx = f"{stats_table}_created"
+    # A minute apart, so 200k rows span about 139 days of history.
+    history_rows = 200_000
     await apgdriver.execute(
         f"""
-        INSERT INTO {STATS_TABLE} (created, count, priority, status, entrypoint)
+        INSERT INTO {stats_table} (created, count, priority, status, entrypoint)
         SELECT date_trunc('sec', NOW()) - g * interval '1 minute', 1, 0, 'successful',
                'ep_' || (g % 4)
-        FROM generate_series(1, {HISTORY_ROWS}) g;
+        FROM generate_series(1, {history_rows}) g;
         """
     )
-    await apgdriver.execute(f"ANALYZE {STATS_TABLE};")
+    await apgdriver.execute(f"ANALYZE {stats_table};")
     last = timedelta(hours=1)
     (row,) = await apgdriver.fetch(
-        f"SELECT COUNT(*) AS n FROM {STATS_TABLE} WHERE created > NOW() - $1::interval", last
+        f"SELECT COUNT(*) AS n FROM {stats_table} WHERE created > NOW() - $1::interval", last
     )
     window = cell(row, "n", int)
     (row,) = await apgdriver.fetch(
-        "SELECT relpages FROM pg_class WHERE oid = $1::regclass", STATS_TABLE
+        "SELECT relpages FROM pg_class WHERE oid = $1::regclass", stats_table
     )
     pages = cell(row, "relpages", int)
     query = queries.Queries(apgdriver).qbq.build_throughput_timeseries_query()
@@ -384,10 +399,10 @@ async def test_throughput_timeseries_range_scans_created(apgdriver: db.Driver) -
 
     summary = [(n.get("Node Type"), n.get("Relation Name"), n.get("Index Name")) for n in nodes]
     assert any(
-        n.get("Index Name") == STATS_CREATED_IDX and "created" in n.get("Index Cond", "")
+        n.get("Index Name") == stats_created_idx and "created" in n.get("Index Cond", "")
         for n in nodes
-    ), f"throughput_timeseries no longer range-scans {STATS_CREATED_IDX}; nodes={summary}"
-    stats_scans = [n for n in nodes if n.get("Relation Name") == STATS_TABLE]
+    ), f"throughput_timeseries no longer range-scans {stats_created_idx}; nodes={summary}"
+    stats_scans = [n for n in nodes if n.get("Relation Name") == stats_table]
     read = sum(
         (
             n.get("Actual Rows", 0)
@@ -400,7 +415,7 @@ async def test_throughput_timeseries_range_scans_created(apgdriver: db.Driver) -
     bound = window + 10
     assert read <= bound, (
         f"throughput_timeseries read {read} statistics rows for a {window}-row window "
-        f"(bound {bound}) out of {HISTORY_ROWS}; nodes={summary}"
+        f"(bound {bound}) out of {history_rows}; nodes={summary}"
     )
     blocks = nodes[0].get("Shared Hit Blocks", 0) + nodes[0].get("Shared Read Blocks", 0)
     assert blocks < pages // 10, (
@@ -419,23 +434,23 @@ async def test_limited_dequeue_cost_is_independent_of_backlog(
     A cost that follows the backlog ends above jit_above_cost, and every poll is compiled.
     """
     query = queries.Queries(apgdriver).qbq.build_dequeue_query(
-        batch_size=BATCH,
-        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)],
-        concurrency_limits=[1] * BULK_EPS,
+        batch_size=batch(),
+        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())],
+        concurrency_limits=[1] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
-    small_backlog = BULK_ROWS // 50
+    small_backlog = bulk_rows() // 50
     costs = dict[int, float]()
-    for rows in (small_backlog, BULK_ROWS):
-        await _bulk_seed(apgdriver, rows, BULK_EPS)
+    for rows in (small_backlog, bulk_rows()):
+        await _bulk_seed(apgdriver, rows, bulk_eps())
         nodes = await _plan_nodes(apgdriver, query.sql, *query.args)
         costs[rows] = nodes[0]["Total Cost"]
 
-    assert costs[BULK_ROWS] <= 2 * costs[small_backlog], (
+    assert costs[bulk_rows()] <= 2 * costs[small_backlog], (
         f"dequeue cost grew from {costs[small_backlog]} at {small_backlog} queued rows "
-        f"to {costs[BULK_ROWS]} at {BULK_ROWS}; the estimate is following the backlog"
+        f"to {costs[bulk_rows()]} at {bulk_rows()}; the estimate is following the backlog"
     )
 
 
@@ -475,20 +490,20 @@ async def test_limited_dequeue_generic_plan_cost_is_independent_of_backlog(
     A generic plan cannot see a bound LIMIT, so it loses to the custom plan and every poll re-plans.
     """
     query = queries.Queries(apgdriver).qbq.build_dequeue_query(
-        batch_size=BATCH,
-        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(BULK_EPS)],
-        concurrency_limits=[1] * BULK_EPS,
+        batch_size=batch(),
+        entrypoints=[QueueEntrypoint(f"ep_{i}") for i in range(bulk_eps())],
+        concurrency_limits=[1] * bulk_eps(),
         queue_manager_id=QueueManagerId(uuid.uuid4()),
         global_concurrency_limit=global_limit,
         heartbeat_timeout=timedelta(seconds=30),
     )
-    small_backlog = BULK_ROWS // 50
+    small_backlog = bulk_rows() // 50
     costs = dict[int, float]()
-    for rows in (small_backlog, BULK_ROWS):
-        await _bulk_seed(apgdriver, rows, BULK_EPS)
+    for rows in (small_backlog, bulk_rows()):
+        await _bulk_seed(apgdriver, rows, bulk_eps())
         costs[rows] = await _generic_plan_cost(apgdriver, query.sql, query.args)
 
-    assert costs[BULK_ROWS] <= 2 * costs[small_backlog], (
+    assert costs[bulk_rows()] <= 2 * costs[small_backlog], (
         f"generic dequeue plan cost grew from {costs[small_backlog]} at {small_backlog} "
-        f"queued rows to {costs[BULK_ROWS]} at {BULK_ROWS}; the plan cannot see the batch limit"
+        f"queued rows to {costs[bulk_rows()]} at {bulk_rows()}; the plan cannot see the batch limit"
     )

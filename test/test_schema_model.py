@@ -6,10 +6,12 @@ from pgqueuer.domain.schema import model
 from pgqueuer.domain.schema.declaration import retired, target
 from pgqueuer.domain.settings import DBSettings
 
-CUSTOM = DBSettings(
-    prefix="acme_",
-    db_schema="billing",
-)
+
+def custom() -> DBSettings:
+    return DBSettings(
+        prefix="acme_",
+        db_schema="billing",
+    )
 
 
 def all_names(schema: model.Schema) -> list[str]:
@@ -23,13 +25,13 @@ def all_names(schema: model.Schema) -> list[str]:
 
 
 def test_every_object_carries_the_prefix() -> None:
-    for name in all_names(target(CUSTOM)):
+    for name in all_names(target(custom())):
         assert name.startswith("acme_"), name
 
 
 def test_no_object_name_is_schema_qualified() -> None:
     """Names are bare, as pg_catalog stores them, so comparison lines up."""
-    for name in all_names(target(CUSTOM)):
+    for name in all_names(target(custom())):
         assert "." not in name, name
 
 
@@ -47,14 +49,14 @@ def test_target_is_recomputed_per_call() -> None:
 
 
 def test_indexes_reference_declared_tables() -> None:
-    schema = target(CUSTOM)
+    schema = target(custom())
     tables = {table.name for table in schema.tables}
     assert {index.table for index in schema.indexes} <= tables
 
 
 def test_the_status_enum_is_named_bare_wherever_it_appears() -> None:
     """Declared unqualified, so a declared object string-compares to an inspected one."""
-    settings = CUSTOM
+    settings = custom()
     schema = target(settings)
     written = [
         *(column.type for table in schema.tables for column in table.columns),

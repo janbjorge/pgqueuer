@@ -18,7 +18,9 @@ from pgqueuer.models import Job
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import EntrypointExecutionParameter, Queries
 
-FETCH = QueueEntrypoint("fetch")
+
+def fetch_entrypoint() -> QueueEntrypoint:
+    return QueueEntrypoint("fetch")
 
 
 @dataclass
@@ -231,7 +233,7 @@ async def test_concurrency_limit_holds_across_concurrent_dequeues(
         return asyncio.ensure_future(
             q.dequeue(
                 batch_size=concurrency_limit,
-                entrypoints={FETCH: EntrypointExecutionParameter(concurrency_limit)},
+                entrypoints={fetch_entrypoint(): EntrypointExecutionParameter(concurrency_limit)},
                 queue_manager_id=QueueManagerId(uuid.uuid4()),
                 global_concurrency_limit=None,
                 heartbeat_timeout=timedelta(minutes=10),
@@ -281,7 +283,7 @@ async def test_concurrency_limit_holds_when_priority_arrives_mid_claim(
         return asyncio.ensure_future(
             q.dequeue(
                 batch_size=limit,
-                entrypoints={FETCH: EntrypointExecutionParameter(limit)},
+                entrypoints={fetch_entrypoint(): EntrypointExecutionParameter(limit)},
                 queue_manager_id=QueueManagerId(uuid.uuid4()),
                 global_concurrency_limit=None,
                 heartbeat_timeout=timedelta(minutes=10),
@@ -328,7 +330,7 @@ async def test_concurrency_limit_rollback_releases_capacity_for_the_other_worker
         return asyncio.ensure_future(
             q.dequeue(
                 batch_size=concurrency_limit,
-                entrypoints={FETCH: EntrypointExecutionParameter(concurrency_limit)},
+                entrypoints={fetch_entrypoint(): EntrypointExecutionParameter(concurrency_limit)},
                 queue_manager_id=QueueManagerId(uuid.uuid4()),
                 global_concurrency_limit=None,
                 heartbeat_timeout=timedelta(minutes=10),
@@ -427,7 +429,7 @@ async def test_dequeue_assigns_capacity_slots(apgdriver: Driver) -> None:
     picked = await q.dequeue(
         batch_size=10,
         entrypoints={
-            FETCH: EntrypointExecutionParameter(limit),
+            fetch_entrypoint(): EntrypointExecutionParameter(limit),
             QueueEntrypoint("loose"): EntrypointExecutionParameter(0),
         },
         queue_manager_id=QueueManagerId(uuid.uuid4()),
@@ -435,7 +437,7 @@ async def test_dequeue_assigns_capacity_slots(apgdriver: Driver) -> None:
         heartbeat_timeout=timedelta(minutes=10),
     )
 
-    fetch = [job for job in picked if job.entrypoint == FETCH]
+    fetch = [job for job in picked if job.entrypoint == fetch_entrypoint()]
     loose = [job for job in picked if job.entrypoint == "loose"]
     assert len(fetch) == limit
     assert {job.slot for job in fetch} == set(range(limit))
@@ -450,7 +452,7 @@ async def test_limited_dequeue_claims_top_priority_jobs_within_remaining(apgdriv
     async def dequeue(batch_size: int) -> list[Job]:
         return await q.dequeue(
             batch_size=batch_size,
-            entrypoints={FETCH: EntrypointExecutionParameter(3)},
+            entrypoints={fetch_entrypoint(): EntrypointExecutionParameter(3)},
             queue_manager_id=QueueManagerId(uuid.uuid4()),
             global_concurrency_limit=None,
             heartbeat_timeout=timedelta(minutes=10),
@@ -475,7 +477,7 @@ async def test_unlimited_dequeue_claims_a_retried_job_while_its_slot_is_held(
     async def dequeue(limit: int) -> list[Job]:
         return await q.dequeue(
             batch_size=10,
-            entrypoints={FETCH: EntrypointExecutionParameter(limit)},
+            entrypoints={fetch_entrypoint(): EntrypointExecutionParameter(limit)},
             queue_manager_id=QueueManagerId(uuid.uuid4()),
             global_concurrency_limit=None,
             heartbeat_timeout=timedelta(minutes=10),

@@ -17,7 +17,9 @@ from pgqueuer.domain.types import QueueEntrypoint, QueueExecutionMode, QueueMana
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.queries import Queries
 
-EP = EntrypointExecutionParameter(0)
+
+def ep() -> EntrypointExecutionParameter:
+    return EntrypointExecutionParameter(0)
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +32,7 @@ async def test_inmemory_hold_keeps_job(queries: InMemoryQueries) -> None:
     await queries.enqueue("ep", b"important-payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs) == 1
     job = jobs[0]
@@ -51,7 +53,7 @@ async def test_inmemory_delete_removes_job(queries: InMemoryQueries) -> None:
     await queries.enqueue("ep", b"payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     job = jobs[0]
 
@@ -70,7 +72,7 @@ async def test_inmemory_mixed_batch(queries: InMemoryQueries) -> None:
     )
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs) == 2
 
@@ -91,12 +93,12 @@ async def test_inmemory_failed_not_dequeued(queries: InMemoryQueries) -> None:
     await queries.enqueue("ep", b"payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     await queries.log_jobs([(jobs[0], "failed", None)])
 
     jobs2 = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs2) == 0
 
@@ -106,7 +108,7 @@ async def test_inmemory_requeue_moves_to_queued(queries: InMemoryQueries) -> Non
     await queries.enqueue("ep", b"payload", priority=5)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     await queries.log_jobs([(jobs[0], "failed", None)])
 
@@ -114,7 +116,7 @@ async def test_inmemory_requeue_moves_to_queued(queries: InMemoryQueries) -> Non
 
     # Now dequeue should return the job
     jobs2 = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs2) == 1
     assert jobs2[0].id == jobs[0].id
@@ -127,7 +129,7 @@ async def test_inmemory_requeue_resets_attempts(queries: InMemoryQueries) -> Non
     await queries.enqueue("ep", b"payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     job = jobs[0]
 
@@ -135,7 +137,7 @@ async def test_inmemory_requeue_resets_attempts(queries: InMemoryQueries) -> Non
     for _ in range(2):
         await queries.retry_job(job, timedelta(0), None)
         (job,) = await queries.dequeue(
-            10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+            10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
         )
     assert job.attempts == 2
 
@@ -143,7 +145,7 @@ async def test_inmemory_requeue_resets_attempts(queries: InMemoryQueries) -> Non
     await queries.requeue_jobs([job.id])
 
     jobs3 = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert jobs3[0].attempts == 0
 
@@ -153,7 +155,7 @@ async def test_inmemory_requeue_ignores_non_failed(queries: InMemoryQueries) -> 
     await queries.enqueue("ep", b"payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     await queries.requeue_jobs([jobs[0].id])
     failed = await queries.list_failed_jobs()
@@ -167,7 +169,7 @@ async def test_inmemory_list_failed_ordered_by_created(queries: InMemoryQueries)
 
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     for j in jobs:
         await queries.log_jobs([(j, "failed", None)])
@@ -185,7 +187,7 @@ async def test_inmemory_list_failed_respects_limit(queries: InMemoryQueries) -> 
 
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     for j in jobs:
         await queries.log_jobs([(j, "failed", None)])
@@ -199,7 +201,7 @@ async def test_inmemory_failed_releases_dedupe_key(queries: InMemoryQueries) -> 
     await queries.enqueue("ep", b"first", priority=1, dedupe_key="unique-key")
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
-        10, {QueueEntrypoint("ep"): EP}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs) == 1
 
