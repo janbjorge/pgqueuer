@@ -2,30 +2,30 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import sentry_sdk
-
-try:
-    import sentry_sdk
-
-    HAS_SENTRY = True
-except ImportError:
-    HAS_SENTRY = False
 
 from pgqueuer.domain.models import Job
 from pgqueuer.ports.tracing import TracingProtocol
 
 
+def has_sentry() -> bool:
+    """Return True if Python can import the Sentry SDK."""
+    try:
+        import sentry_sdk  # noqa: F401 - the import is the check
+    except ImportError:
+        return False
+    return True
+
+
 class SentryTracing(TracingProtocol):
     def trace_publish(self, entrypoints: list[str]) -> Generator[dict[str, object], None, None]:
-        if not HAS_SENTRY:
+        if not has_sentry():
             # One header per entrypoint: merge_tracing_headers zips against
             # the entrypoint list with strict=True.
             for _ in entrypoints:
                 yield {}
             return
+
+        import sentry_sdk
 
         with sentry_sdk.start_transaction(
             op="function",
@@ -48,13 +48,15 @@ class SentryTracing(TracingProtocol):
     @asynccontextmanager
     async def trace_process(self, job: Job) -> AsyncIterator[None]:
         """Wrap consumer processing of *job* in a Sentry transaction + span."""
-        if not HAS_SENTRY or job.headers is None:
+        if not has_sentry() or job.headers is None:
             yield
             return
 
         if not (sentry_trace_headers := job.sentry_headers()):
             yield
             return
+
+        import sentry_sdk
 
         with (
             sentry_sdk.start_transaction(
