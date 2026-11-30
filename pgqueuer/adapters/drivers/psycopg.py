@@ -40,6 +40,9 @@ class PsycopgDriver(Driver):
         self._listeners: dict[str, list[NotifyCallback]] = {}
         self._watcher: asyncio.Task[None] | None = None
         self._entered = 0
+        # LISTEN, UNLISTEN and the watcher change while an add or remove awaits, so
+        # concurrent calls must take turns.
+        self._listener_lock = asyncio.Lock()
 
         if not self._connection.autocommit:
             raise RuntimeError(
@@ -85,20 +88,21 @@ class PsycopgDriver(Driver):
     ) -> None:
         from psycopg import sql
 
-        if channel not in self._listeners:
-            # Quote like asyncpg's add_listener does: an unquoted LISTEN folds
-            # the name to lowercase, so it would never match the trigger's
-            # pg_notify('{channel}') literal for mixed-case channels (#947).
-            await self._connection.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))
-            self._listeners[channel] = []
-        self._listeners[channel].append(callback)
+        async with self._listener_lock:
+            if channel not in self._listeners:
+                # Quote like asyncpg's add_listener does: an unquoted LISTEN folds
+                # the name to lowercase, so it would never match the trigger's
+                # pg_notify('{channel}') literal for mixed-case channels (#947).
+                await self._connection.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))
+                self._listeners[channel] = []
+            self._listeners[channel].append(callback)
 
-        if self._watcher is None:
-            self._watcher = asyncio.create_task(
-                self.watch_notifies(), name="notify_psycopg_watcher"
-            )
-            self._tasks.add(self._watcher)
-            self._watcher.add_done_callback(self._tasks.discard)
+            if self._watcher is None:
+                self._watcher = asyncio.create_task(
+                    self.watch_notifies(), name="notify_psycopg_watcher"
+                )
+                self._tasks.add(self._watcher)
+                self._watcher.add_done_callback(self._tasks.discard)
 
     async def watch_notifies(self) -> None:
         """Hand each NOTIFY to the callbacks of its channel.
@@ -124,20 +128,21 @@ class PsycopgDriver(Driver):
     ) -> None:
         from psycopg import sql
 
-        callbacks = self._listeners.get(channel, [])
-        if callback not in callbacks:
-            return
-        callbacks.remove(callback)
-        if callbacks:
-            return
+        async with self._listener_lock:
+            callbacks = self._listeners.get(channel, [])
+            if callback not in callbacks:
+                return
+            callbacks.remove(callback)
+            if callbacks:
+                return
 
-        del self._listeners[channel]
-        if not self._listeners and self._watcher is not None:
-            self._watcher.add_done_callback(discard_outcome)
-            self._watcher.cancel()
-            await asyncio.wait({self._watcher})
-            self._watcher = None
-        await self._connection.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))
+            del self._listeners[channel]
+            if not self._listeners and self._watcher is not None:
+                self._watcher.add_done_callback(discard_outcome)
+                self._watcher.cancel()
+                await asyncio.wait({self._watcher})
+                self._watcher = None
+            await self._connection.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))
 
     async def __aenter__(self) -> Self:
         if self._entered == 0:

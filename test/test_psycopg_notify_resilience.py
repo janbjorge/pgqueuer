@@ -65,3 +65,49 @@ async def test_listener_does_not_hold_the_connection(dsn: str) -> None:
         await sender_conn.execute(f"NOTIFY {channel}, 'busy'")
         await query
         assert await asyncio.wait_for(received.get(), 1) == "busy"
+
+
+async def test_concurrent_add_listener_keeps_both_callbacks(dsn: str) -> None:
+    """Two add_listener calls for one new channel at the same time both keep listening."""
+    channel = "test_concurrent_add"
+    first: list[str] = []
+    second: list[str] = []
+
+    async with (
+        await psycopg.AsyncConnection.connect(conninfo=dsn, autocommit=True) as listener_conn,
+        PsycopgDriver(listener_conn) as driver,
+        await psycopg.AsyncConnection.connect(conninfo=dsn, autocommit=True) as sender_conn,
+    ):
+        await asyncio.gather(
+            driver.add_listener(channel, lambda payload: first.append(str(payload))),
+            driver.add_listener(channel, lambda payload: second.append(str(payload))),
+        )
+        await sender_conn.execute(f"NOTIFY {channel}, 'hello'")
+        await asyncio.sleep(0.3)
+
+    assert first == ["hello"]
+    assert second == ["hello"]
+
+
+async def test_add_listener_while_the_last_callback_is_removed(dsn: str) -> None:
+    """A callback added while the channel's last callback is removed still hears the channel."""
+    channel = "test_add_during_remove"
+    received: list[str] = []
+
+    def old(payload: str | bytes | bytearray) -> None:
+        pass
+
+    async with (
+        await psycopg.AsyncConnection.connect(conninfo=dsn, autocommit=True) as listener_conn,
+        PsycopgDriver(listener_conn) as driver,
+        await psycopg.AsyncConnection.connect(conninfo=dsn, autocommit=True) as sender_conn,
+    ):
+        await driver.add_listener(channel, old)
+        await asyncio.gather(
+            driver.remove_listener(channel, old),
+            driver.add_listener(channel, lambda payload: received.append(str(payload))),
+        )
+        await sender_conn.execute(f"NOTIFY {channel}, 'hello'")
+        await asyncio.sleep(0.3)
+
+    assert received == ["hello"]
