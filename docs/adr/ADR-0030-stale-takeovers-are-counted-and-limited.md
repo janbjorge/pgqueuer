@@ -2,7 +2,12 @@
 
 ## Status
 
-Proposed
+Rejected
+
+A takeover counter cannot tell the job that stopped a worker from the other
+jobs that the worker held, because each of them gets a takeover. A low limit
+then fails jobs that did nothing wrong. To find a job that is taken over again
+and again, count its `picked` rows in `pgqueuer_log`.
 
 ## Summary
 
