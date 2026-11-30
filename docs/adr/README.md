@@ -31,6 +31,7 @@ Conventions:
 - [ADR-0026: The code that makes a connection controls its lifecycle](ADR-0026-connection-creator-controls-its-lifecycle.md)
 - [ADR-0027: SQL statements are fixed text](ADR-0027-sql-statements-are-fixed-text.md)
 - [ADR-0028: Persistence internals can change in a minor release](ADR-0028-persistence-internals-may-change-in-a-minor-release.md)
+- [ADR-0029: A cancel request for a picked job is stored in its row](ADR-0029-a-cancel-request-is-stored-in-the-row.md)
 
 ## Backlog
 
@@ -178,6 +179,16 @@ leaves open.
   - Pointers: enforcement in `pgqueuer/core/executors.py`
     (`is_async_callable` check raising `TypeError`).
   - Not covered: which executor runs the coroutine, task-group mechanics.
+
+- [x] **ADR-0029: A cancel request for a picked job is stored in its row**
+  - Decision: `mark_job_as_cancelled` sets `cancel_requested` on `picked`
+    rows; a worker that claims a row with a request logs it `canceled`
+    and does not run the handler.
+  - Fork: a stored request vs. the NOTIFY as the only record vs. a
+    `cancelling` status.
+  - Consequences: a lost NOTIFY no longer runs a cancelled job again; one
+    column and one `pgq upgrade`; a running handler still needs the NOTIFY.
+  - Not covered: how often a running handler reads the request.
 
 ### Architecture
 
