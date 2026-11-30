@@ -14,6 +14,13 @@
 
 ## v2.3.0
 
+### Fixed
+
+- A cancel of a picked job is stored in the new column `cancel_requested`. A
+  worker that takes over the job after a crash, or after a lost NOTIFY, logs it
+  `canceled` and does not run it (#1088). `pgq upgrade` adds the column.
+  Workers do not start until it exists.
+
 ### Changed
 
 - Within one priority, a dequeue now takes the job that became due first, then

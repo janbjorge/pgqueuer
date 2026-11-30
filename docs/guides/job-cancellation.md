@@ -31,6 +31,8 @@ await queries.mark_job_as_cancelled(job_ids)
 removed at once and logged as `canceled`. A job that is already `picked` stays in the
 queue until its worker logs the outcome, so it keeps its `concurrency_limit` slot and
 its `dedupe_key` while the handler runs. The NOTIFY still asks the handler to stop.
+The request is also stored in the row, in `cancel_requested`. A worker that claims the job
+later, after a crash or a lost NOTIFY, logs it `canceled` and does not run it.
 Jobs that have already completed are unaffected.
 
 The list can have any length. A long list goes out as several NOTIFY events, because
@@ -54,8 +56,9 @@ async def process_job(job: Job, ctx: Context) -> None:
 ## Job status after cancellation
 
 A queued job is logged `canceled` immediately. A picked job is logged `canceled` when
-its worker sees the request and the handler returns; until that log, the row stays
-`picked`. See [Architecture](../reference/architecture.md) for the full status lifecycle.
+its worker sees the request and the handler returns, or when a later worker claims it;
+until that log, the row stays `picked`. See [Architecture](../reference/architecture.md)
+for the full status lifecycle.
 
 After a cancel request, the worker logs the job `canceled` when the handler raises
 `CancelledError` or asks for a retry. The job does not run again. With no cancel request,

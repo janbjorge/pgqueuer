@@ -329,6 +329,7 @@ class QueueManager:
             (self.queries.qbe.settings.queue_table, "headers"),
             (self.queries.qbe.settings.queue_table, "attempts"),
             (self.queries.qbe.settings.queue_table, "slot"),
+            (self.queries.qbe.settings.queue_table, "cancel_requested"),
             (self.queries.qbe.settings.queue_table_log, "traceback"),
         ):
             if not (await self.queries.table_has_column(table, column)):
@@ -549,6 +550,9 @@ class QueueManager:
                         cancellation=anyio.CancelScope(),
                         resources=self.resources,
                     )
+                    # A cancel that found the job picked is kept in its row (ADR-0029).
+                    if job.cancel_requested is not None:
+                        context.cancellation.cancel()
                     self.job_context[job.id] = context
                     task = asyncio.create_task(self._dispatch(job, jbuff, hbuff, heartbeat_timeout))
                     task.add_done_callback(functools.partial(self.forget_job, job.id, context))

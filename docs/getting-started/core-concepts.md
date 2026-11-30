@@ -18,6 +18,7 @@ A **job** is a unit of work stored as a row in the `pgqueuer` table. Each job ha
 | `heartbeat` | `timestamptz` | Last time the worker confirmed it is alive |
 | `slot` | `int \| None` | Capacity seat while picked under a `concurrency_limit`. A job keeps it through retry, hold and requeue, until its next dequeue |
 | `dedupe_key` | `str \| None` | Optional unique key to prevent duplicate enqueuing |
+| `cancel_requested` | `timestamptz \| None` | Time of a cancel that found the job `picked`; see [Job Cancellation](../guides/job-cancellation.md) |
 
 Jobs are created by calling `Queries.enqueue()` and processed by functions registered
 with `@pgq.entrypoint()`.

@@ -22,6 +22,14 @@ WITH job_status AS (
         AND js.status = 'failed'
         AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
     RETURNING q.id, q.entrypoint, q.priority
+), requested AS (
+    UPDATE pgqueuer job
+    SET cancel_requested = NOW()
+    FROM job_status
+    WHERE job.id = job_status.id
+        AND job_status.queue_manager_id IS NULL
+        AND job_status.status = 'canceled'
+        AND job.status = 'picked'
 ), all_resolved AS (
     SELECT id, entrypoint, priority FROM deleted
     UNION ALL

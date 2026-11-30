@@ -315,7 +315,7 @@ class InMemoryQueries:
 
     async def mark_job_as_cancelled(self, ids: list[JobId]) -> None:
         now = utc_now()
-        for row in self.job_table.cancel(ids):
+        for row in self.job_table.cancel(ids, now):
             self.logs.append(
                 created=now,
                 job_id=row.id,
