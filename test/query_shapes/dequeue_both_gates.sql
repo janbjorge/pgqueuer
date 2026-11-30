@@ -41,15 +41,15 @@ worker_load AS (
 
 -- Claims for entrypoints without a limit; lock straight down the backlog.
 unlimited_claims AS (
-    SELECT job.id, job.priority, available.entrypoint
+    SELECT job.id, job.priority, job.execute_after, available.entrypoint
     FROM available
     CROSS JOIN LATERAL (
-        SELECT candidate.id, candidate.priority
+        SELECT candidate.id, candidate.priority, candidate.execute_after
         FROM pgqueuer candidate
         WHERE candidate.entrypoint = available.entrypoint
           AND candidate.status = 'queued'
           AND candidate.execute_after <= NOW()
-        ORDER BY candidate.priority DESC, candidate.id ASC
+        ORDER BY candidate.priority DESC, candidate.execute_after ASC, candidate.id ASC
         LIMIT 10
         FOR UPDATE SKIP LOCKED
     ) job
@@ -58,33 +58,34 @@ unlimited_claims AS (
 
 -- Claims for limited entrypoints; the window is fixed before the lock.
 limited_claims AS (
-    SELECT job.id, job.priority, available.entrypoint
+    SELECT job.id, job.priority, job.execute_after, available.entrypoint
     FROM available
     CROSS JOIN LATERAL (
-        SELECT locked.id, locked.priority
+        SELECT locked.id, locked.priority, locked.execute_after
         FROM (
             SELECT batched.id
             FROM (
-                SELECT candidate.id, candidate.priority
+                SELECT candidate.id, candidate.priority, candidate.execute_after
                 FROM pgqueuer candidate
                 WHERE candidate.entrypoint = available.entrypoint
                   AND candidate.status = 'queued'
                   AND candidate.execute_after <= NOW()
-                ORDER BY candidate.priority DESC, candidate.id ASC
+                ORDER BY candidate.priority DESC, candidate.execute_after ASC,
+                    candidate.id ASC
                 LIMIT 10
             ) batched
-            ORDER BY batched.priority DESC, batched.id ASC
+            ORDER BY batched.priority DESC, batched.execute_after ASC, batched.id ASC
             LIMIT LEAST(10, available.remaining)
         ) capped
         CROSS JOIN LATERAL (
-            SELECT target.id, target.priority
+            SELECT target.id, target.priority, target.execute_after
             FROM pgqueuer target
             WHERE target.id = capped.id
               AND target.status = 'queued'
               AND target.execute_after <= NOW()
             FOR UPDATE OF target SKIP LOCKED
         ) locked
-        ORDER BY locked.priority DESC, locked.id ASC
+        ORDER BY locked.priority DESC, locked.execute_after ASC, locked.id ASC
         LIMIT LEAST(10, available.remaining)
     ) job
     WHERE available.remaining IS NOT NULL
@@ -92,39 +93,39 @@ limited_claims AS (
 
 -- Both claim sets merged into one priority order.
 next_queued AS (
-    SELECT job.id, job.priority, job.entrypoint
+    SELECT job.id, job.priority, job.execute_after, job.entrypoint
     FROM (
-        SELECT id, priority, entrypoint FROM unlimited_claims
+        SELECT id, priority, execute_after, entrypoint FROM unlimited_claims
         UNION ALL
-        SELECT id, priority, entrypoint FROM limited_claims
+        SELECT id, priority, execute_after, entrypoint FROM limited_claims
     ) job
     WHERE (SELECT total FROM worker_load) < $5
-    ORDER BY job.priority DESC, job.id ASC
+    ORDER BY job.priority DESC, job.execute_after ASC, job.id ASC
     LIMIT 10
 ),
 
 -- Stale picked jobs whose heartbeat timed out.
 next_stale AS (
-    SELECT stale.id, stale.priority, stale.entrypoint
+    SELECT stale.id, stale.priority, stale.execute_after, stale.entrypoint
     FROM pgqueuer stale
     WHERE stale.status = 'picked'
       AND stale.entrypoint = ANY($1)
       AND stale.heartbeat < NOW() - $3::interval
       AND stale.execute_after <= NOW()
       AND (SELECT total FROM worker_load) < $5
-    ORDER BY stale.priority DESC, stale.id ASC
+    ORDER BY stale.priority DESC, stale.execute_after ASC, stale.id ASC
     FOR UPDATE SKIP LOCKED
     LIMIT 10
 ),
 
 -- Merge both sets into one priority order so stale competes with fresh.
 eligible AS (
-    SELECT id, priority, entrypoint, fresh FROM (
-        SELECT id, priority, entrypoint, TRUE AS fresh FROM next_queued
+    SELECT id, priority, execute_after, entrypoint, fresh FROM (
+        SELECT id, priority, execute_after, entrypoint, TRUE AS fresh FROM next_queued
         UNION ALL
-        SELECT id, priority, entrypoint, FALSE AS fresh FROM next_stale
+        SELECT id, priority, execute_after, entrypoint, FALSE AS fresh FROM next_stale
     ) combined
-    ORDER BY priority DESC, id ASC
+    ORDER BY priority DESC, execute_after ASC, id ASC
     LIMIT (SELECT headroom FROM worker_load)
 ),
 
@@ -160,7 +161,7 @@ slot_assignments AS (
             id,
             entrypoint,
             ROW_NUMBER() OVER (
-                PARTITION BY entrypoint ORDER BY priority DESC, id ASC
+                PARTITION BY entrypoint ORDER BY priority DESC, execute_after ASC, id ASC
             ) AS slot_rank
         FROM eligible
         WHERE fresh
@@ -193,4 +194,4 @@ log_pick AS (
     INSERT INTO pgqueuer_log (job_id, status, entrypoint, priority)
     SELECT id, status, entrypoint, priority FROM claimed
 )
-SELECT * FROM claimed ORDER BY priority DESC, id ASC;
+SELECT * FROM claimed ORDER BY priority DESC, execute_after ASC, id ASC;

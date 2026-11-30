@@ -213,7 +213,9 @@ async def trace(q: Repository) -> list[object]:  # noqa: PLR0915 - one scripted 
     retry = {QueueEntrypoint("retry"): EntrypointExecutionParameter(0)}
     await step("enqueue-retry", q.enqueue("retry", b"retry", dedupe_key="retry"))
     (retried,) = as_jobs(await step("pick-retry", q.dequeue(1, retry, owner(), None, timeout())))
+    await step("enqueue-retry-next", q.enqueue("retry", b"next"))
     await step("retry", q.retry_job(retried, timedelta(0), None))
+    await step("pick-due-first", q.dequeue(1, retry, owner(), None, timeout()))
 
     await step("clear-other", q.clear_queue("other"))
     await step("stats", q.log_statistics(limit=None))

@@ -103,12 +103,12 @@ class EnqueueResult(NamedTuple):
 class Queued(NamedTuple):
     token: int
     row: JobRow
-    order: tuple[int, int]
+    order: tuple[int, datetime, int]
 
 
-def queue_order(row: JobRow) -> tuple[int, int]:
-    """Highest priority first, then the oldest id. Same order as dequeue."""
-    return (-row.priority, row.id)
+def queue_order(row: JobRow) -> tuple[int, datetime, int]:
+    """Highest priority first, then the job due first, then the lowest id. Same order as dequeue."""
+    return (-row.priority, row.execute_after, row.id)
 
 
 @dataclasses.dataclass
@@ -375,7 +375,7 @@ class JobTable:
         fresh = self.due_jobs(entrypoints, picked_per_entrypoint, remaining, now)
         stale = self.stale_picks(entrypoints, heartbeat_timeout, now)
         # Stale picks transfer an existing claim, so they skip the per-entrypoint cap.
-        merged = sorted([*fresh, *stale], key=lambda job: (-job.priority, job.id))
+        merged = sorted([*fresh, *stale], key=queue_order)
         selected = merged[:remaining]
         self.mark_picked(selected, queue_manager_id, now)
         return selected

@@ -26,7 +26,7 @@ def statement(*ctes: str) -> str:
     return (
         "WITH\n"
         + ",\n\n".join(block(cte) for cte in ctes if cte)
-        + "\nSELECT * FROM claimed ORDER BY priority DESC, id ASC;"
+        + "\nSELECT * FROM claimed ORDER BY priority DESC, execute_after ASC, id ASC;"
     )
 
 
@@ -53,14 +53,14 @@ def next_stale(queue: str, batch: int, budget: str) -> str:
     return f"""
         -- Stale picked jobs whose heartbeat timed out.
         next_stale AS (
-            SELECT stale.id, stale.priority, stale.entrypoint
+            SELECT stale.id, stale.priority, stale.execute_after, stale.entrypoint
             FROM {queue} stale
             WHERE stale.status = 'picked'
               AND stale.entrypoint = ANY($1)
               AND stale.heartbeat < NOW() - $3::interval
               AND {due("stale")}
               {under_budget}
-            ORDER BY stale.priority DESC, stale.id ASC
+            ORDER BY stale.priority DESC, stale.execute_after ASC, stale.id ASC
             FOR UPDATE SKIP LOCKED
             LIMIT {batch}
         )
@@ -97,22 +97,22 @@ def dequeue_sql(names: QualifiedNames, batch: int, *, budget: bool) -> str:
         """,
         worker_load(queue, batch, cap) if budget else "",
         f"""
-        -- New queued jobs; LATERAL hits the (entrypoint, priority, id) index.
+        -- New queued jobs; LATERAL hits the (entrypoint, priority, execute_after, id) index.
         next_queued AS (
-            SELECT job.id, job.priority
+            SELECT job.id, job.priority, job.execute_after
             FROM available
             CROSS JOIN LATERAL (
-                SELECT candidate.id, candidate.priority
+                SELECT candidate.id, candidate.priority, candidate.execute_after
                 FROM {queue} candidate
                 WHERE candidate.entrypoint = available.entrypoint
                   AND candidate.status = 'queued'
                   AND {due("candidate")}
-                ORDER BY candidate.priority DESC, candidate.id ASC
+                ORDER BY candidate.priority DESC, candidate.execute_after ASC, candidate.id ASC
                 LIMIT {batch}
                 FOR UPDATE SKIP LOCKED
             ) job
             {under_budget}
-            ORDER BY job.priority DESC, job.id ASC
+            ORDER BY job.priority DESC, job.execute_after ASC, job.id ASC
             LIMIT {batch}
         )
         """,
@@ -121,11 +121,11 @@ def dequeue_sql(names: QualifiedNames, batch: int, *, budget: bool) -> str:
         -- Merge both sets into one priority order so stale competes with fresh.
         eligible AS (
             SELECT id FROM (
-                SELECT id, priority FROM next_queued
+                SELECT id, priority, execute_after FROM next_queued
                 UNION ALL
-                SELECT id, priority FROM next_stale
+                SELECT id, priority, execute_after FROM next_stale
             ) combined
-            ORDER BY priority DESC, id ASC
+            ORDER BY priority DESC, execute_after ASC, id ASC
             LIMIT {take}
         )
         """,
@@ -204,15 +204,15 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
         f"""
         -- Claims for entrypoints without a limit; lock straight down the backlog.
         unlimited_claims AS (
-            SELECT job.id, job.priority, available.entrypoint
+            SELECT job.id, job.priority, job.execute_after, available.entrypoint
             FROM available
             CROSS JOIN LATERAL (
-                SELECT candidate.id, candidate.priority
+                SELECT candidate.id, candidate.priority, candidate.execute_after
                 FROM {queue} candidate
                 WHERE candidate.entrypoint = available.entrypoint
                   AND candidate.status = 'queued'
                   AND {due("candidate")}
-                ORDER BY candidate.priority DESC, candidate.id ASC
+                ORDER BY candidate.priority DESC, candidate.execute_after ASC, candidate.id ASC
                 LIMIT {batch}
                 FOR UPDATE SKIP LOCKED
             ) job
@@ -224,33 +224,34 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
         f"""
         -- Claims for limited entrypoints; the window is fixed before the lock.
         limited_claims AS (
-            SELECT job.id, job.priority, available.entrypoint
+            SELECT job.id, job.priority, job.execute_after, available.entrypoint
             FROM available
             CROSS JOIN LATERAL (
-                SELECT locked.id, locked.priority
+                SELECT locked.id, locked.priority, locked.execute_after
                 FROM (
                     SELECT batched.id
                     FROM (
-                        SELECT candidate.id, candidate.priority
+                        SELECT candidate.id, candidate.priority, candidate.execute_after
                         FROM {queue} candidate
                         WHERE candidate.entrypoint = available.entrypoint
                           AND candidate.status = 'queued'
                           AND {due("candidate")}
-                        ORDER BY candidate.priority DESC, candidate.id ASC
+                        ORDER BY candidate.priority DESC, candidate.execute_after ASC,
+                            candidate.id ASC
                         LIMIT {batch}
                     ) batched
-                    ORDER BY batched.priority DESC, batched.id ASC
+                    ORDER BY batched.priority DESC, batched.execute_after ASC, batched.id ASC
                     LIMIT LEAST({batch}, available.remaining)
                 ) capped
                 CROSS JOIN LATERAL (
-                    SELECT target.id, target.priority
+                    SELECT target.id, target.priority, target.execute_after
                     FROM {queue} target
                     WHERE target.id = capped.id
                       AND target.status = 'queued'
                       AND {due("target")}
                     FOR UPDATE OF target SKIP LOCKED
                 ) locked
-                ORDER BY locked.priority DESC, locked.id ASC
+                ORDER BY locked.priority DESC, locked.execute_after ASC, locked.id ASC
                 LIMIT LEAST({batch}, available.remaining)
             ) job
             WHERE available.remaining IS NOT NULL
@@ -259,14 +260,14 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
         f"""
         -- Both claim sets merged into one priority order.
         next_queued AS (
-            SELECT job.id, job.priority, job.entrypoint
+            SELECT job.id, job.priority, job.execute_after, job.entrypoint
             FROM (
-                SELECT id, priority, entrypoint FROM unlimited_claims
+                SELECT id, priority, execute_after, entrypoint FROM unlimited_claims
                 UNION ALL
-                SELECT id, priority, entrypoint FROM limited_claims
+                SELECT id, priority, execute_after, entrypoint FROM limited_claims
             ) job
             {under_budget}
-            ORDER BY job.priority DESC, job.id ASC
+            ORDER BY job.priority DESC, job.execute_after ASC, job.id ASC
             LIMIT {batch}
         )
         """,
@@ -275,12 +276,12 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
         f"""
         -- Merge both sets into one priority order so stale competes with fresh.
         eligible AS (
-            SELECT id, priority, entrypoint, fresh FROM (
-                SELECT id, priority, entrypoint, TRUE AS fresh FROM next_queued
+            SELECT id, priority, execute_after, entrypoint, fresh FROM (
+                SELECT id, priority, execute_after, entrypoint, TRUE AS fresh FROM next_queued
                 UNION ALL
-                SELECT id, priority, entrypoint, FALSE AS fresh FROM next_stale
+                SELECT id, priority, execute_after, entrypoint, FALSE AS fresh FROM next_stale
             ) combined
-            ORDER BY priority DESC, id ASC
+            ORDER BY priority DESC, execute_after ASC, id ASC
             LIMIT {take}
         )
         """,
@@ -320,7 +321,7 @@ def dequeue_limited_sql(names: QualifiedNames, batch: int, *, budget: bool) -> s
                     id,
                     entrypoint,
                     ROW_NUMBER() OVER (
-                        PARTITION BY entrypoint ORDER BY priority DESC, id ASC
+                        PARTITION BY entrypoint ORDER BY priority DESC, execute_after ASC, id ASC
                     ) AS slot_rank
                 FROM eligible
                 WHERE fresh

@@ -4,33 +4,33 @@ available AS (
     SELECT UNNEST($1::text[]) AS entrypoint
 ),
 
--- New queued jobs; LATERAL hits the (entrypoint, priority, id) index.
+-- New queued jobs; LATERAL hits the (entrypoint, priority, execute_after, id) index.
 next_queued AS (
-    SELECT job.id, job.priority
+    SELECT job.id, job.priority, job.execute_after
     FROM available
     CROSS JOIN LATERAL (
-        SELECT candidate.id, candidate.priority
+        SELECT candidate.id, candidate.priority, candidate.execute_after
         FROM pgqueuer candidate
         WHERE candidate.entrypoint = available.entrypoint
           AND candidate.status = 'queued'
           AND candidate.execute_after <= NOW()
-        ORDER BY candidate.priority DESC, candidate.id ASC
+        ORDER BY candidate.priority DESC, candidate.execute_after ASC, candidate.id ASC
         LIMIT 10
         FOR UPDATE SKIP LOCKED
     ) job
-    ORDER BY job.priority DESC, job.id ASC
+    ORDER BY job.priority DESC, job.execute_after ASC, job.id ASC
     LIMIT 10
 ),
 
 -- Stale picked jobs whose heartbeat timed out.
 next_stale AS (
-    SELECT stale.id, stale.priority, stale.entrypoint
+    SELECT stale.id, stale.priority, stale.execute_after, stale.entrypoint
     FROM pgqueuer stale
     WHERE stale.status = 'picked'
       AND stale.entrypoint = ANY($1)
       AND stale.heartbeat < NOW() - $3::interval
       AND stale.execute_after <= NOW()
-    ORDER BY stale.priority DESC, stale.id ASC
+    ORDER BY stale.priority DESC, stale.execute_after ASC, stale.id ASC
     FOR UPDATE SKIP LOCKED
     LIMIT 10
 ),
@@ -38,11 +38,11 @@ next_stale AS (
 -- Merge both sets into one priority order so stale competes with fresh.
 eligible AS (
     SELECT id FROM (
-        SELECT id, priority FROM next_queued
+        SELECT id, priority, execute_after FROM next_queued
         UNION ALL
-        SELECT id, priority FROM next_stale
+        SELECT id, priority, execute_after FROM next_stale
     ) combined
-    ORDER BY priority DESC, id ASC
+    ORDER BY priority DESC, execute_after ASC, id ASC
     LIMIT 10
 ),
 
@@ -63,4 +63,4 @@ log_pick AS (
     INSERT INTO pgqueuer_log (job_id, status, entrypoint, priority)
     SELECT id, status, entrypoint, priority FROM claimed
 )
-SELECT * FROM claimed ORDER BY priority DESC, id ASC;
+SELECT * FROM claimed ORDER BY priority DESC, execute_after ASC, id ASC;
