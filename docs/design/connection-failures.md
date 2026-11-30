@@ -117,5 +117,5 @@ writes them; a new process does not have them, and ADR-0004 allows the second
 run. Open follow-ups:
 
 1. Turn on `restart_on_failure` and `shutdown_on_listener_failure` by default.
-   This changes behaviour, so it waits for v1.7.
+   This changes behaviour, so it waits for v3.0.
 2. Deprecate the pool drivers (#951).
