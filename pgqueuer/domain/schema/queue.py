@@ -26,6 +26,7 @@ def queue_table(settings: DBSettings) -> Table:
             column("headers", "jsonb"),
             column("attempts", "integer", not_null=True, default="0"),
             column("slot", "bigint"),
+            column("cancel_requested", timestamptz()),
         ),
     )
 

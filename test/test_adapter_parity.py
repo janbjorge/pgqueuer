@@ -80,6 +80,7 @@ def job_tuple(job: Job) -> tuple[object, ...]:
         job.payload,
         None if job.queue_manager_id is None else str(job.queue_manager_id),
         job.headers,
+        job.cancel_requested is not None,
     )
 
 

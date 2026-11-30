@@ -53,6 +53,7 @@ class JobRow:
     attempts: int
     queue_manager_id: QueueManagerId | None
     slot: Slot | None
+    cancel_requested: datetime | None
     headers: dict[str, object] | None
     # Bumped when the row leaves the ready lane, so the old entry is skipped.
     ready_token: int = 0
@@ -75,6 +76,7 @@ class JobRow:
             attempts=self.attempts,
             queue_manager_id=self.queue_manager_id,
             slot=self.slot,
+            cancel_requested=self.cancel_requested,
             headers=self.headers,
         )
 
@@ -336,6 +338,7 @@ class JobTable:
             attempts=0,
             queue_manager_id=None,
             slot=None,
+            cancel_requested=None,
             headers=None if source is None else dict(source),
         )
         if key is not None:
@@ -520,12 +523,15 @@ class JobTable:
         self.dedupe.restore(row.id)
         self.lane(row.entrypoint).add(row)
 
-    def cancel(self, ids: list[JobId]) -> list[JobRow]:
+    def cancel(self, ids: list[JobId], now: datetime) -> list[JobRow]:
         removed: list[JobRow] = []
         for raw_id in ids:
             row = self.rows.get(int(raw_id))
+            if row is None:
+                continue
             # A picked row keeps its slot and dedupe key until the worker logs.
-            if row is None or row.status == "picked":
+            if row.status == "picked":
+                row.cancel_requested = now
                 continue
             self.rows.pop(row.id)
             self.release(row)

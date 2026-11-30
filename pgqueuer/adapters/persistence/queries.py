@@ -475,7 +475,8 @@ class Queries:
 
         A ``queued`` or ``failed`` row is logged ``canceled`` and removed. A
         ``picked`` row stays until its worker logs the outcome, so the job keeps
-        its concurrency slot and dedupe key while the handler runs.
+        its concurrency slot and dedupe key while the handler runs. Its
+        ``cancel_requested`` is set, so a worker that claims it later does not run it.
         """
         # The log query writes one row per input id, so each id must occur once.
         unique_ids = list(dict.fromkeys(ids))

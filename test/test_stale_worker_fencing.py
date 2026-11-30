@@ -11,9 +11,16 @@ import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
+from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.models import Job
-from pgqueuer.domain.types import JOB_STATUS, QueueEntrypoint, QueueManagerId
+from pgqueuer.domain.types import (
+    JOB_STATUS,
+    JobId,
+    QueueEntrypoint,
+    QueueExecutionMode,
+    QueueManagerId,
+)
 from pgqueuer.ports.repository import EntrypointExecutionParameter, QueueRepositoryPort
 
 Stall = Callable[[Job], Awaitable[None]]
@@ -151,3 +158,25 @@ async def test_in_memory_stale_worker_cannot_requeue_a_job_another_worker_holds(
         {"status": "picked", "queue_manager_id": takeover.current.queue_manager_id}
     ]
     assert await dequeue_as(queries, QueueManagerId(uuid.uuid4())) == []
+
+
+async def test_takeover_of_a_cancelled_job_does_not_run_it(apgdriver: AsyncpgDriver) -> None:
+    """A cancel sent after the worker died stops the job when another worker takes it (#1088)."""
+    queries = Queries(apgdriver)
+    (job_id,) = await queries.enqueue(["ep"], [None], [0])
+    await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
+    await queries.mark_job_as_cancelled([job_id])
+    await apgdriver.execute(
+        f"UPDATE {queries.qbq.qualified.queue_table} SET heartbeat = NOW() - interval '1 hour'"
+    )
+    qm = QueueManager(queries)
+    ran = list[JobId]()
+
+    @qm.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        ran.append(job.id)
+
+    await qm.run(mode=QueueExecutionMode.drain, dequeue_timeout=timedelta(seconds=1))
+
+    assert ran == []
+    assert await queries.job_status([job_id]) == [(job_id, "canceled")]
