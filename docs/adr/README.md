@@ -32,7 +32,7 @@ Conventions:
 - [ADR-0027: SQL statements are fixed text](ADR-0027-sql-statements-are-fixed-text.md)
 - [ADR-0028: Persistence internals can change in a minor release](ADR-0028-persistence-internals-may-change-in-a-minor-release.md)
 - [ADR-0029: A cancel request for a picked job is stored in its row](ADR-0029-a-cancel-request-is-stored-in-the-row.md)
-- [ADR-0030: Takeovers of a stale job are counted, and an entrypoint can limit them](ADR-0030-stale-takeovers-are-counted-and-limited.md)
+- [ADR-0030: Takeovers of a stale job are counted, and an entrypoint can limit them](ADR-0030-stale-takeovers-are-counted-and-limited.md) (rejected)
 
 ## Backlog
 
@@ -191,7 +191,7 @@ leaves open.
     column and one `pgq upgrade`; a running handler still needs the NOTIFY.
   - Not covered: how often a running handler reads the request.
 
-- [x] **ADR-0030: Takeovers of a stale job are counted, and an entrypoint can limit them**
+- [x] **ADR-0030: Takeovers of a stale job are counted, and an entrypoint can limit them** (rejected)
   - Decision: the claim adds one to `takeovers` when it takes over a stale
     row of a different worker; `entrypoint(..., max_takeovers=N)` ends a
     job over the limit as a failure under `on_failure`.
