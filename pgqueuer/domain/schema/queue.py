@@ -70,7 +70,7 @@ def queue_indexes(settings: DBSettings) -> tuple[Index, ...]:
         index(
             f"{queue}_ep_prio_id_idx",
             queue,
-            f"USING btree (entrypoint, priority DESC, id) WHERE (status = 'queued'::{status})",
+            f"USING btree (entrypoint, priority DESC, execute_after, id) WHERE (status = 'queued'::{status})",  # noqa: E501
         ),
         index(
             f"{queue}_ep_ea_idx",

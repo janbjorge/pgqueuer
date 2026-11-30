@@ -16,6 +16,10 @@
 
 ### Changed
 
+- Within one priority, a dequeue now takes the job that became due first, then
+  the lowest id. Before, it took the lowest id, so it read past every job in
+  retry backoff (#1132). `pgq upgrade` rebuilds `pgqueuer_ep_prio_id_idx`; the
+  build blocks writes to the queue table.
 - Internal: the dequeue text is rendered by `dequeue_sql` and
   `dequeue_limited_sql`. `DequeueSql`, `DequeueShape`, `DequeueArgs`,
   `DequeueCacheKey`, `render_dequeue`, `dequeue_shape`,

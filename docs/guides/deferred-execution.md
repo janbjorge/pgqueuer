@@ -45,3 +45,6 @@ Deferred jobs participate in the normal priority queue once their `execute_after
 # High priority but deferred: will jump the queue once eligible
 await queries.enqueue("urgent_task", b"data", priority=10, execute_after=timedelta(hours=1))
 ```
+
+Within one priority, a dequeue takes the job with the earliest `execute_after` first, then the
+lowest `id`.

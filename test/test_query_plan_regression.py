@@ -247,6 +247,43 @@ async def test_dequeue_plan_scans_proportional_to_batch(
     )
 
 
+@pytest.mark.parametrize(("concurrency_limit", "global_limit"), dequeue_shapes())
+async def test_dequeue_reads_past_no_deferred_jobs(
+    apgdriver: db.Driver,
+    concurrency_limit: int,
+    global_limit: int | None,
+) -> None:
+    """A dequeue does not read past the jobs a retry storm put in backoff (#1132)."""
+    await apgdriver.execute(
+        f"""
+        INSERT INTO {queue_table()} (priority, entrypoint, status, execute_after)
+        SELECT 0, 'ep_0', 'queued', NOW() - interval '1 second'
+        FROM generate_series(1, {bulk_rows() + batch()}) g;
+        """
+    )
+    await apgdriver.execute(f"ANALYZE {queue_table()};")
+    # The statistics still say every job is due, as they do until the next ANALYZE.
+    await apgdriver.execute(
+        f"UPDATE {queue_table()} SET execute_after = NOW() + interval '1 hour' "
+        f"WHERE id <= {bulk_rows()};"
+    )
+    await apgdriver.execute(f"VACUUM {queue_table()};")
+    query = queries.Queries(apgdriver).qbq.build_dequeue_query(
+        batch_size=batch(),
+        entrypoints=[QueueEntrypoint("ep_0")],
+        concurrency_limits=[concurrency_limit],
+        queue_manager_id=QueueManagerId(uuid.uuid4()),
+        global_concurrency_limit=global_limit,
+        heartbeat_timeout=timedelta(seconds=30),
+    )
+    nodes = await _analyze_nodes(apgdriver, query.sql, *query.args)
+    read = sum(
+        (n.get("Actual Rows", 0) + n.get("Rows Removed by Filter", 0)) * n.get("Actual Loops", 1)
+        for n in _queue_scans(nodes)
+    )
+    assert read <= batch() * 4, f"dequeue read {read} rows; nodes={_scan_summary(nodes)}"
+
+
 @pytest.mark.parametrize("global_limit", [None, 1000], ids=["entrypoint_gate", "both_gates"])
 async def test_dequeue_gate_skips_saturated_entrypoints(
     apgdriver: db.Driver,
