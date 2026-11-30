@@ -18,7 +18,8 @@ are preserved across retries.
 
 If that write fails, the worker keeps the job `picked` and heartbeating and retries
 the write until it succeeds. Shutting the manager down first leaves the row
-`picked`. Stale recovery runs the handler again, and `attempts` is unchanged.
+`picked`. Stale recovery runs the handler again and adds one to `takeovers`. `attempts` is
+unchanged.
 
 Because the job row is **updated** (not deleted), the same `job.id` is stable across all
 retry attempts. This makes it straightforward to trace the full retry graph by querying the

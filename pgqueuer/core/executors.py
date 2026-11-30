@@ -64,6 +64,7 @@ class EntrypointExecutorParameters:
     func: Entrypoint
     accepts_context: bool = False
     on_failure: types.OnFailure = "delete"
+    max_takeovers: int | None = None
 
 
 @dataclasses.dataclass

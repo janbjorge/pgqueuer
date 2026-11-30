@@ -51,6 +51,7 @@ class JobRow:
     entrypoint: QueueEntrypoint
     payload: bytes | None
     attempts: int
+    takeovers: int
     queue_manager_id: QueueManagerId | None
     slot: Slot | None
     cancel_requested: datetime | None
@@ -74,6 +75,7 @@ class JobRow:
             entrypoint=self.entrypoint,
             payload=self.payload,
             attempts=self.attempts,
+            takeovers=self.takeovers,
             queue_manager_id=self.queue_manager_id,
             slot=self.slot,
             cancel_requested=self.cancel_requested,
@@ -336,6 +338,7 @@ class JobTable:
             entrypoint=QueueEntrypoint(normed.entrypoint[index]),
             payload=normed.payload[index],
             attempts=0,
+            takeovers=0,
             queue_manager_id=None,
             slot=None,
             cancel_requested=None,
@@ -421,6 +424,8 @@ class JobTable:
         for row in selected:
             if row.status == "picked":
                 previous = row.queue_manager_id
+                if previous != queue_manager_id:
+                    row.takeovers += 1
                 if previous is not None and previous != queue_manager_id:
                     self.picked_by_manager[previous] -= 1
                     self.picked_by_manager[queue_manager_id] = (

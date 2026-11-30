@@ -211,6 +211,7 @@ class QueueManager:
         concurrency_limit: int = 0,
         accepts_context: bool | None = None,
         on_failure: types.OnFailure = "delete",
+        max_takeovers: int | None = None,
         executor_factory: Callable[
             [executors.EntrypointExecutorParameters],
             executors.AbstractEntrypointExecutor,
@@ -227,6 +228,9 @@ class QueueManager:
 
         ``on_failure='delete'`` (default) removes a terminally-failed job;
         ``'hold'`` parks it with status ``'failed'`` for manual re-queue.
+
+        ``max_takeovers=N`` ends a job that has more than N takeovers as a failure,
+        without running it. ``None`` (default) sets no limit.
         """
         if types.QueueEntrypoint(name) in self.entrypoint_registry:
             raise RuntimeError(f"{name} already in registry, name must be unique.")
@@ -242,6 +246,10 @@ class QueueManager:
 
         if on_failure not in get_args(types.OnFailure):
             raise ValueError(f"on_failure must be one of {get_args(types.OnFailure)}.")
+
+        # type() not isinstance(): bool is an int subclass.
+        if max_takeovers is not None and (type(max_takeovers) is not int or max_takeovers < 0):
+            raise ValueError("max_takeovers must be a non-negative int or None.")
 
         executor_factory = executor_factory or executors.EntrypointExecutor
 
@@ -259,6 +267,7 @@ class QueueManager:
                         concurrency_limit=concurrency_limit,
                         accepts_context=resolved_context,
                         on_failure=on_failure,
+                        max_takeovers=max_takeovers,
                     )
                 ),
             )
@@ -330,6 +339,7 @@ class QueueManager:
             (self.queries.qbe.settings.queue_table, "attempts"),
             (self.queries.qbe.settings.queue_table, "slot"),
             (self.queries.qbe.settings.queue_table, "cancel_requested"),
+            (self.queries.qbe.settings.queue_table, "takeovers"),
             (self.queries.qbe.settings.queue_table_log, "traceback"),
         ):
             if not (await self.queries.table_has_column(table, column)):
@@ -631,6 +641,18 @@ class QueueManager:
         )
         await jbuff.add((job, status, tbr))
 
+    def check_takeover_limit(
+        self,
+        job: models.Job,
+        executor: executors.AbstractEntrypointExecutor,
+    ) -> None:
+        """Raise MaxTakeoversExceededError when *job* has more takeovers than its limit."""
+        limit = executor.parameters.max_takeovers
+        if limit is not None and job.takeovers > limit:
+            raise errors.MaxTakeoversExceededError(
+                f"Job {job.id} abandoned after {job.takeovers} takeovers (max_takeovers={limit})"
+            )
+
     async def write_retry(
         self,
         job: models.Job,
@@ -685,6 +707,7 @@ class QueueManager:
             ctx = self.get_context(job.id)
             try:
                 if not ctx.cancellation.cancel_called:
+                    self.check_takeover_limit(job, executor)
                     try:
                         # The span must see the handler error before the except branches catch it.
                         async with trace_context:

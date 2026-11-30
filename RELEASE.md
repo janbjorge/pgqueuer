@@ -14,6 +14,14 @@
 
 ## v2.3.0
 
+### Added
+
+- `Job.takeovers` counts the takeovers of a job by another worker after a stale
+  heartbeat. `attempts` does not change. `entrypoint(max_takeovers=N)` ends a
+  job with more than N takeovers as a failure under its `on_failure` setting,
+  and does not run it (#1116). `pgq upgrade` adds the column `takeovers`.
+  Workers do not start until it exists.
+
 ### Fixed
 
 - A cancel of a picked job is stored in the new column `cancel_requested`. A

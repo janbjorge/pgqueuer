@@ -58,6 +58,10 @@ class DuplicateJobError(PgqException):
         self.dedupe_key = dedupe_key
 
 
+class MaxTakeoversExceededError(PgqException):
+    """Recorded for a job that has more takeovers than the max_takeovers of its entrypoint."""
+
+
 class FailingListenerError(PgqException):
     """Raised when a listener fails to process a job."""
 

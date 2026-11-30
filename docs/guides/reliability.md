@@ -98,7 +98,9 @@ await pgq.run(
 ```
 
 Any worker can then claim and re-run the stalled job. See
-[Heartbeat Monitoring](heartbeat.md) for stall detection queries.
+[Heartbeat Monitoring](heartbeat.md) for stall detection queries. Each takeover by another
+worker adds one to `job.takeovers`. A re-pick by the same worker does not. To limit
+takeovers, see [Poison jobs](#poison-jobs).
 
 A worker that was only slow, not dead, can finish after another worker has re-picked its
 job. Its result is then dropped: completion, `on_failure="hold"` and `RetryRequested` only
@@ -190,8 +192,22 @@ key, for when the same work has become more urgent:
 ## Poison jobs
 
 A "poison job" is one that consistently causes worker crashes or hangs without updating its
-heartbeat. PgQueuer does not include a built-in dead-letter queue, but you can detect and
-handle poison jobs with a query:
+heartbeat. Set `max_takeovers` on the entrypoint to stop it:
+
+```python
+@pgq.entrypoint("render", max_takeovers=3)
+async def render(job: Job) -> None: ...
+```
+
+A job with more takeovers than `max_takeovers` does not run again. It ends as `exception`,
+or as `failed` with `on_failure="hold"`. Its `MaxTakeoversExceededError` traceback gives
+the number of takeovers. So a job that kills each worker that takes it runs at most
+`max_takeovers + 1` times. A worker that stalls, for example on a blocked event loop, also
+causes a takeover. `pgq requeue` does not reset `takeovers`, so a requeued job over the limit
+fails again without running. The default, `None`, sets no limit.
+
+PgQueuer does not include a built-in dead-letter queue. To find jobs that are stalled now,
+query for stale heartbeats:
 
 ```sql
 -- Jobs stuck in 'picked' with a long-stale heartbeat (indicative of repeated crashes/hangs)

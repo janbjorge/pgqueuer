@@ -81,6 +81,7 @@ def job_tuple(job: Job) -> tuple[object, ...]:
         None if job.queue_manager_id is None else str(job.queue_manager_id),
         job.headers,
         job.cancel_requested is not None,
+        job.takeovers,
     )
 
 
@@ -288,6 +289,21 @@ async def test_next_stale_eta_matches(apgdriver: AsyncpgDriver) -> None:
         eta = await q.next_stale_eta(eps, queue_manager_id=other, heartbeat_timeout=hour)
         assert eta is not None
         assert timedelta(0) < eta <= hour
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+async def test_takeovers_match(apgdriver: AsyncpgDriver, limit: int) -> None:
+    """A stale pick adds one to takeovers when another manager makes it (#1116)."""
+    memory, postgres = pair(apgdriver)
+    other = QueueManagerId(uuid.uuid4())
+    entrypoints = {QueueEntrypoint("ep"): EntrypointExecutionParameter(limit)}
+    for q in (memory, postgres):
+        await q.enqueue("ep", None)
+        picks = [
+            await q.dequeue(1, entrypoints, manager, None, timedelta(0))
+            for manager in (owner(), owner(), other)
+        ]
+        assert [job.takeovers for (job,) in picks] == [0, 0, 1]
 
 
 async def test_queue_size_order_matches(apgdriver: AsyncpgDriver) -> None:

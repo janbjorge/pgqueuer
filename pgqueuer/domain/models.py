@@ -101,6 +101,7 @@ class Job(BaseModel):
     ``slot`` is the capacity seat held while picked under a ``concurrency_limit``;
     None for unlimited entrypoints and for rows not currently picked.
     ``cancel_requested`` is the time a cancel found the job picked.
+    ``takeovers`` counts the takeovers by another worker after a stale heartbeat.
     """
 
     id: JobId
@@ -113,6 +114,7 @@ class Job(BaseModel):
     entrypoint: QueueEntrypoint
     payload: bytes | None
     attempts: int = 0
+    takeovers: int = 0
     queue_manager_id: QueueManagerId | None
     slot: Slot | None = None
     cancel_requested: AwareDatetime | None = None

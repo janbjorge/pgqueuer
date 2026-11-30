@@ -180,3 +180,24 @@ async def test_takeover_of_a_cancelled_job_does_not_run_it(apgdriver: AsyncpgDri
 
     assert ran == []
     assert await queries.job_status([job_id]) == [(job_id, "canceled")]
+
+
+async def test_job_over_max_takeovers_does_not_run(apgdriver: AsyncpgDriver) -> None:
+    """A job that kills each worker that takes it ends after max_takeovers (#1116)."""
+    queries = Queries(apgdriver)
+    (job_id,) = await queries.enqueue(["ep"], [None], [0])
+    await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
+    await apgdriver.execute(
+        f"UPDATE {queries.qbq.qualified.queue_table} SET heartbeat = NOW() - interval '1 hour'"
+    )
+    qm = QueueManager(queries)
+    ran = list[JobId]()
+
+    @qm.entrypoint("ep", max_takeovers=0)
+    async def handler(job: Job) -> None:
+        ran.append(job.id)
+
+    await qm.run(mode=QueueExecutionMode.drain, dequeue_timeout=timedelta(seconds=1))
+
+    assert ran == []
+    assert await queries.job_status([job_id]) == [(job_id, "exception")]

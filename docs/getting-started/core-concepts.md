@@ -15,6 +15,7 @@ A **job** is a unit of work stored as a row in the `pgqueuer` table. Each job ha
 | `status` | enum | Current lifecycle state (see below) |
 | `execute_after` | `timestamptz` | Earliest time the job can be picked up |
 | `attempts` | `int` | Number of previous retry attempts (starts at 0) |
+| `takeovers` | `int` | Number of takeovers by another worker after a stale heartbeat (starts at 0) |
 | `heartbeat` | `timestamptz` | Last time the worker confirmed it is alive |
 | `slot` | `int \| None` | Capacity seat while picked under a `concurrency_limit`. A job keeps it through retry, hold and requeue, until its next dequeue |
 | `dedupe_key` | `str \| None` | Optional unique key to prevent duplicate enqueuing |
@@ -61,6 +62,7 @@ The `@entrypoint()` decorator accepts several parameters that control how jobs a
 | `concurrency_limit` | `int` | `0` (unlimited) | Max simultaneous jobs for this entrypoint (database-enforced globally). Use `1` for serialized processing |
 | `accepts_context` | `bool \| None` | `None` (auto-detect) | Whether to pass a `Context` to the handler. When `None`, auto-detected from the signature (a parameter annotated `Context` receives it); set `True`/`False` to override |
 | `on_failure` | `"delete" \| "hold"` | `"delete"` | Hold failed jobs for manual re-queue instead of deleting |
+| `max_takeovers` | `int \| None` | `None` (no limit) | End a job with more takeovers than this as a failure, without running it; see [Poison jobs](../guides/reliability.md#poison-jobs) |
 | `executor_factory` | callable | `None` | Custom executor class for retry logic, etc. |
 
 ---

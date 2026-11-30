@@ -177,6 +177,10 @@ claimed AS (
     SET status = 'picked',
         updated   = NOW(),
         heartbeat = NOW(),
+        takeovers = job.takeovers + CASE
+            WHEN job.status = 'picked' AND job.queue_manager_id IS DISTINCT FROM $2 THEN 1
+            ELSE 0
+        END,
         queue_manager_id = $2,
         slot = CASE WHEN eligible.fresh THEN slot_assignments.slot ELSE job.slot END
     FROM eligible

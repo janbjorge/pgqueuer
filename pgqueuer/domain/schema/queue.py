@@ -27,6 +27,7 @@ def queue_table(settings: DBSettings) -> Table:
             column("attempts", "integer", not_null=True, default="0"),
             column("slot", "bigint"),
             column("cancel_requested", timestamptz()),
+            column("takeovers", "integer", not_null=True, default="0"),
         ),
     )
 
