@@ -12,8 +12,7 @@ handler bodies about the work itself.
 Subclass `AbstractEntrypointExecutor` and implement the `execute` method:
 
 ```python
-from pgqueuer.executors import AbstractEntrypointExecutor
-from pgqueuer.models import Job, Context
+from pgqueuer import AbstractEntrypointExecutor, Context, Job
 
 class NotificationExecutor(AbstractEntrypointExecutor):
     async def execute(self, job: Job, context: Context) -> None:
@@ -56,8 +55,7 @@ the delay; retries survive worker restarts.
 
 ```python
 from datetime import timedelta
-from pgqueuer import PgQueuer, Job
-from pgqueuer.executors import DatabaseRetryEntrypointExecutor
+from pgqueuer import DatabaseRetryEntrypointExecutor, Job, PgQueuer
 
 pgq = PgQueuer(driver)
 

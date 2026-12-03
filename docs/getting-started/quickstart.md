@@ -19,8 +19,7 @@ Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an
     from contextlib import asynccontextmanager
     from datetime import datetime
     import asyncpg
-    from pgqueuer import PgQueuer
-    from pgqueuer.models import Job, Schedule
+    from pgqueuer import Job, PgQueuer, Schedule
 
     @asynccontextmanager
     async def main():
@@ -44,8 +43,7 @@ Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an
     from contextlib import asynccontextmanager
     from datetime import datetime
     import asyncpg
-    from pgqueuer import PgQueuer
-    from pgqueuer.models import Job, Schedule
+    from pgqueuer import Job, PgQueuer, Schedule
 
     @asynccontextmanager
     async def main():
@@ -69,8 +67,7 @@ Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an
     from contextlib import asynccontextmanager
     from datetime import datetime
     import psycopg
-    from pgqueuer import PgQueuer
-    from pgqueuer.models import Job, Schedule
+    from pgqueuer import Job, PgQueuer, Schedule
 
     @asynccontextmanager
     async def main():
@@ -91,9 +88,7 @@ Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an
 === "In-Memory (testing)"
 
     ```python
-    from pgqueuer import PgQueuer
-    from pgqueuer.models import Job
-    from pgqueuer.types import QueueExecutionMode
+    from pgqueuer import Job, PgQueuer, QueueExecutionMode
 
     async def test_job_handler():
         pq = PgQueuer.in_memory()
@@ -144,8 +139,7 @@ From another process or script, push jobs into the queue:
 
     ```python
     import asyncpg
-    from pgqueuer.db import AsyncpgDriver
-    from pgqueuer.queries import Queries
+    from pgqueuer import AsyncpgDriver, Queries
 
     async def enqueue_jobs():
         conn = await asyncpg.connect()
@@ -163,8 +157,7 @@ From another process or script, push jobs into the queue:
 
     ```python
     import psycopg
-    from pgqueuer.db import SyncPsycopgDriver
-    from pgqueuer.queries import SyncQueries
+    from pgqueuer import SyncPsycopgDriver, SyncQueries
 
     conn = psycopg.connect(autocommit=True)
     driver = SyncPsycopgDriver(conn)

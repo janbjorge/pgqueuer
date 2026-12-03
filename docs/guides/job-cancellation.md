@@ -6,7 +6,7 @@ NOTIFY system. Cancellations are best-effort and may not halt a job already unde
 ## Enqueueing jobs
 
 ```python
-from pgqueuer.queries import Queries
+from pgqueuer import Queries
 
 queries = Queries(db_driver)
 job_ids = await queries.enqueue("task_entrypoint", b"Job data", priority=5)
@@ -15,7 +15,7 @@ job_ids = await queries.enqueue("task_entrypoint", b"Job data", priority=5)
 From synchronous code:
 
 ```python
-from pgqueuer.queries import SyncQueries
+from pgqueuer import SyncQueries
 
 queries = SyncQueries(sync_db_driver)
 job_ids = queries.enqueue("task_entrypoint", b"Job data", priority=5)
@@ -45,7 +45,7 @@ Use the job's cancellation scope to stop processing when a cancel request arrive
 Declare a `Context` parameter and PgQueuer injects the job's cancellation scope:
 
 ```python
-from pgqueuer.models import Context, Job
+from pgqueuer import Context, Job
 
 @pgq.entrypoint("task_entrypoint")
 async def process_job(job: Job, ctx: Context) -> None:

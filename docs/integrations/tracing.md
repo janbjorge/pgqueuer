@@ -25,8 +25,7 @@ to PgQueuer:
 
 ```python
 import logfire
-from pgqueuer import PgQueuer
-from pgqueuer.adapters.tracing.logfire import LogfireTracing
+from pgqueuer import LogfireTracing, PgQueuer
 
 logfire.configure()
 pgq = PgQueuer.from_asyncpg_connection(connection, tracer=LogfireTracing())
@@ -46,8 +45,7 @@ Initialise the Sentry SDK with your DSN, then pass the tracer to PgQueuer:
 
 ```python
 import sentry_sdk
-from pgqueuer import PgQueuer
-from pgqueuer.adapters.tracing.sentry import SentryTracing
+from pgqueuer import PgQueuer, SentryTracing
 
 sentry_sdk.init(
     dsn="https://<key>@o1.ingest.sentry.io/<project>",
@@ -68,8 +66,7 @@ Configure your `TracerProvider`, then pass the tracer to PgQueuer:
 ```python
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
-from pgqueuer import PgQueuer
-from pgqueuer.adapters.tracing.opentelemetry import OpenTelemetryTracing
+from pgqueuer import OpenTelemetryTracing, PgQueuer
 
 trace.set_tracer_provider(TracerProvider())
 pgq = PgQueuer.from_asyncpg_connection(connection, tracer=OpenTelemetryTracing())
@@ -89,9 +86,7 @@ same one so the queue manager traces job processing. `PgQueuer` raises
 `ValueError` if its tracer is not the tracer of the queries.
 
 ```python
-from pgqueuer import PgQueuer
-from pgqueuer.adapters.tracing.opentelemetry import OpenTelemetryTracing
-from pgqueuer.queries import Queries
+from pgqueuer import OpenTelemetryTracing, PgQueuer, Queries
 
 tracer = OpenTelemetryTracing()
 queries = Queries(driver, tracer=tracer)

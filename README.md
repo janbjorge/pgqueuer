@@ -48,7 +48,7 @@ If you already run PostgreSQL, it can do double duty as your job queue. That mea
 PgQueuer targets Python 3.11+ and PostgreSQL 14+:
 
 ```bash
-pip install pgqueuer
+pip install "pgqueuer[asyncpg]"
 pgq install        # create tables and functions in your database
 ```
 
@@ -60,15 +60,15 @@ PgQueuer pairs **consumers** (workers that process jobs) with **producers** (cod
 
 ### 1. Define a consumer
 
-Each entrypoint is a job handler. Run it with the CLI: `pgq run examples.consumer:main`.
+Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an `@asynccontextmanager` function that yields a configured `PgQueuer` instance. Each entrypoint is a job handler. Run the consumer with the CLI: `pgq run myapp:main`.
 
 ```python
+from contextlib import asynccontextmanager
 import asyncpg
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Job
+from pgqueuer import AsyncpgDriver, Job, PgQueuer
 
-async def main() -> PgQueuer:
+@asynccontextmanager
+async def main():
     connection = await asyncpg.connect()
     pgq = PgQueuer(AsyncpgDriver(connection))
 
@@ -76,7 +76,7 @@ async def main() -> PgQueuer:
     async def process(job: Job) -> None:
         print(f"Processed: {job!r}")
 
-    return pgq
+    yield pgq
 ```
 
 ### 2. Enqueue jobs
@@ -85,8 +85,7 @@ From your web app, script, or anywhere else with a database connection:
 
 ```python
 import asyncpg
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.queries import Queries
+from pgqueuer import AsyncpgDriver, Queries
 
 async def main() -> None:
     connection = await asyncpg.connect()
@@ -117,9 +116,7 @@ async with connection.transaction():
 
 ```python
 import asyncio
-from pgqueuer import PgQueuer
-from pgqueuer.models import Job
-from pgqueuer.domain.types import QueueExecutionMode
+from pgqueuer import Job, PgQueuer, QueueExecutionMode
 
 async def main() -> None:
     pq = PgQueuer.in_memory()
@@ -149,7 +146,7 @@ The in-memory adapter has no durability or multi-process coordination, so use th
 | [Drivers](docs/reference/drivers.md) | asyncpg, psycopg async/sync: choosing and configuring |
 | [Architecture](docs/reference/architecture.md) | Ports & adapters, `SKIP LOCKED`, design decisions |
 | [Observability](docs/integrations/prometheus.md) | Prometheus metrics, [tracing](docs/integrations/tracing.md), and the dashboard |
-| [Framework integration](examples/) | FastAPI ([example](examples/fastapi_usage.py)) and Flask ([example](examples/flask_sync_usage.py)) |
+| [Framework integration](examples/) | FastAPI ([guide](docs/integrations/fastapi.md), [example](examples/fastapi_usage.py)) and Flask ([example](examples/flask_sync_usage.py)) |
 
 ## Monitor your queues
 

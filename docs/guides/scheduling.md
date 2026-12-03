@@ -6,7 +6,7 @@ No separate process (like `celery-beat`) is required.
 ## Basic usage
 
 ```python
-from pgqueuer.models import Schedule
+from pgqueuer import Schedule
 
 @pgq.schedule("fetch_db", "* * * * *")
 async def fetch_db(schedule: Schedule) -> None:
@@ -104,7 +104,7 @@ parameter as `ScheduleContext`. PgQueuer auto-detects it and injects the context
 `.resources` mapping mirrors the one passed to `PgQueuer`:
 
 ```python
-from pgqueuer.models import Schedule, ScheduleContext
+from pgqueuer import Schedule, ScheduleContext
 
 @pgq.schedule("sync_data", "0 * * * *")
 async def sync_data(schedule: Schedule, ctx: ScheduleContext) -> None:
@@ -149,8 +149,7 @@ pgq schedules --remove fetch_db
 from contextlib import asynccontextmanager
 from datetime import datetime
 import asyncpg
-from pgqueuer import PgQueuer
-from pgqueuer.models import Job, Schedule
+from pgqueuer import Job, PgQueuer, Schedule
 
 @asynccontextmanager
 async def main():

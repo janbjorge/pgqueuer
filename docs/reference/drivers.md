@@ -65,13 +65,25 @@ Thin wrapper around a single `asyncpg` connection.
 
 Uses an `asyncpg` connection pool for improved throughput under high concurrency.
 
+`AsyncpgPoolDriver` cannot join a transaction. It runs each query on a connection that it
+takes from the pool. To enqueue in your transaction, acquire a connection and wrap it in
+`AsyncpgDriver`. The job then commits or rolls back with your data.
+
+```python
+from pgqueuer import AsyncpgDriver, Queries
+
+async with pool.acquire() as connection, connection.transaction():
+    await connection.execute("INSERT INTO orders (id, status) VALUES ($1, 'paid')", order_id)
+    await Queries(AsyncpgDriver(connection)).enqueue("send_receipt", str(order_id).encode())
+```
+
 ### `PsycopgDriver`
 
 Built on psycopg's async connection API.
 
 ```python
 import psycopg
-from pgqueuer.db import PsycopgDriver
+from pgqueuer import PsycopgDriver
 
 conn = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
 driver = PsycopgDriver(conn)
@@ -111,8 +123,7 @@ consumers and internals require an async driver.
 
 ```python
 import psycopg
-from pgqueuer.db import SyncPsycopgDriver
-from pgqueuer.queries import SyncQueries
+from pgqueuer import SyncPsycopgDriver, SyncQueries
 
 conn = psycopg.connect(dsn, autocommit=True)
 driver = SyncPsycopgDriver(conn)

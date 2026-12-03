@@ -26,9 +26,7 @@ from pgqueuer import InMemoryDriver, InMemoryQueries
 
 ```python
 import asyncio
-from pgqueuer import PgQueuer
-from pgqueuer.models import Job
-from pgqueuer.types import QueueExecutionMode
+from pgqueuer import Job, PgQueuer, QueueExecutionMode
 
 async def main():
     pq = PgQueuer.in_memory()

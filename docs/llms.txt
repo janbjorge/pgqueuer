@@ -26,6 +26,7 @@ can enqueue jobs through psycopg. Applications own payload serialization and pas
 - [Web dashboard](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/integrations/web-dashboard.md): Queue and worker operations
 - [Prometheus metrics](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/integrations/prometheus.md): Metrics endpoint and FastAPI router
 - [Distributed tracing](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/integrations/tracing.md): Logfire, Sentry, and OpenTelemetry
+- [FastAPI](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/integrations/fastapi.md): Enqueue from routes, run the worker, and test without PostgreSQL
 
 ## Reference
 

@@ -120,6 +120,7 @@ nav:
       - Prometheus Metrics: integrations/prometheus.md
       - Distributed Tracing: integrations/tracing.md
       - PostgREST: integrations/postgrest.md
+      - FastAPI: integrations/fastapi.md
   - Comparisons:
       - PgQueuer vs Celery: comparisons/celery-comparison.md
       - Benchmarks: comparisons/benchmarks.md
