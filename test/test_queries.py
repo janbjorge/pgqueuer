@@ -1390,7 +1390,7 @@ async def test_enqueue_on_pool_connection_follows_its_transaction(
 ) -> None:
     """An enqueue on an acquired pool connection commits and rolls back with its transaction."""
     async with asyncpg.create_pool(dsn=dsn) as pool, pool.acquire() as connection:
-        q = queries.Queries(db.AsyncpgDriver(connection))  # type: ignore[arg-type]
+        q = queries.Queries(db.AsyncpgDriver(connection))
         with pytest.raises(RuntimeError):  # noqa: PT012 - the raise must leave the transaction
             async with connection.transaction():
                 await q.enqueue("rolled_back", None)

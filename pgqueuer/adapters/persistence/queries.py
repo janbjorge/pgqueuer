@@ -107,7 +107,7 @@ class Queries:
     @classmethod
     def from_asyncpg_connection(
         cls,
-        connection: asyncpg.Connection,
+        connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
         settings: DBSettings | None = None,
     ) -> Queries:
         """Build Queries over an asyncpg connection."""
