@@ -6,11 +6,14 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 
 import pytest
 import time_machine
+from fastapi.testclient import TestClient
 from pydantic_core import PydanticSerializationError
 
+from examples.fastapi_usage import create_app, get_pgq_queries
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import ReadyLane
 from pgqueuer.domain.errors import DuplicateJobError
@@ -41,6 +44,17 @@ async def test_enqueue_single(queries: InMemoryQueries) -> None:
     assert stats[0].count == 1
     assert stats[0].entrypoint == "my_ep"
     assert stats[0].status == "queued"
+
+
+def test_fastapi_example_enqueues_without_postgres() -> None:
+    """The example route enqueues into in-memory queries that dependency_overrides supplies."""
+    queries = InMemoryQueries(driver=InMemoryDriver())
+    app = create_app()
+    app.dependency_overrides[get_pgq_queries] = lambda: queries
+    response = TestClient(app).post("/reset_password_email", params={"user_name": "alice"})
+    assert response.status_code == HTTPStatus.CREATED
+    [stat] = asyncio.run(queries.queue_size())
+    assert stat.entrypoint == "reset_email_by_user_name"
 
 
 async def test_enqueue_batch(queries: InMemoryQueries) -> None:

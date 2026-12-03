@@ -40,6 +40,7 @@ commands, examples, and configuration live at
   <https://janbjorge.github.io/pgqueuer/guides/concurrency-control/>
 - Testing without PostgreSQL:
   <https://janbjorge.github.io/pgqueuer/reference/in-memory/>
+- FastAPI apps: <https://janbjorge.github.io/pgqueuer/integrations/fastapi/>
 - Deployment and performance:
   <https://janbjorge.github.io/pgqueuer/guides/deployment/> and
   <https://janbjorge.github.io/pgqueuer/guides/performance-tuning/>
