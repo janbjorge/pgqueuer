@@ -4,8 +4,10 @@
 > `LISTEN/NOTIFY` for wakeups and `FOR UPDATE SKIP LOCKED` for worker coordination.
 
 PgQueuer workers and entrypoint handlers are asynchronous. Synchronous applications
-can enqueue jobs through psycopg. Applications own payload serialization and pass
-`bytes` to the queue. PgQueuer does not provide DAG or workflow orchestration.
+can enqueue jobs through psycopg. The queue stores payloads as `bytes`. A single-job
+`enqueue()` call also accepts a pydantic model and stores its JSON. The batch form
+takes `bytes` only. A handler decodes the payload with `job.payload_as(Model)`.
+PgQueuer does not provide DAG or workflow orchestration.
 
 ## Start here
 

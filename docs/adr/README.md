@@ -134,12 +134,20 @@ leaves open.
     (`build_aggregate_log_data_to_statistics_query`).
   - Not covered: advisory-lock serialization of the aggregation, schedules.
 
-- [ ] **ADR-0009: Payload is opaque bytes; the library ships no serializer**
-  - Decision: job payloads are `bytes` end to end; encoding and decoding
-    are the application's job.
-  - Fork: own the serialization format (pickle/JSON/msgpack) vs. stay out.
-  - Consequences: PgQueuer owns no deserialization CVEs; polyglot producers
-    are possible; users write their own (de)serialization glue.
+- [ ] **ADR-0009: Payload is bytes at the port and in storage**
+  - Decision: `QueueRepositoryPort.enqueue` takes `bytes`, and the queue
+    stores `bytes`. The single-job form of the shipped query classes also
+    accepts a pydantic model and stores its JSON. The batch form takes
+    `bytes` only. Decoding is an explicit call in the handler:
+    `job.payload_as(Model)`.
+  - Fork: bytes only vs. a library-owned format (pickle/msgpack) vs. bytes
+    with opt-in pydantic JSON at the query classes.
+  - Consequences: custom repositories keep a bytes port. PgQueuer runs no
+    pickle-style decoding, and polyglot producers still work. A payload
+    that does not validate raises in the handler. The executor applies its
+    failure policy.
+  - Pointers: `pgqueuer/domain/payload.py`; `Job.payload_as` in
+    `pgqueuer/domain/models.py`.
   - Not covered: the `headers` side-channel used by tracing integrations
     (consequence of ADR-0018).
 

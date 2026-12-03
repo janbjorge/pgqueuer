@@ -11,6 +11,7 @@ import anyio
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, RootModel, field_validator
 from pydantic_core import from_json
 
+from pgqueuer.domain.payload import PayloadModel, decode_payload
 from pgqueuer.domain.types import (
     EVENT_TYPES,
     JOB_STATUS,
@@ -117,6 +118,13 @@ class Job(BaseModel):
     slot: Slot | None = None
     cancel_requested: AwareDatetime | None = None
     headers: Annotated[dict[str, object] | None, BeforeValidator(parse_headers)]
+
+    def payload_as(self, model: type[PayloadModel]) -> PayloadModel:
+        """Return the payload validated as JSON for *model*.
+
+        The call raises ValueError when the payload is None or does not validate.
+        """
+        return decode_payload(self.payload, model)
 
     def header_section(self, key: str) -> dict[str, object] | None:
         """Return the nested header dict under *key*, or None when absent or not a dict."""

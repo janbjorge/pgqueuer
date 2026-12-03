@@ -20,6 +20,7 @@ from pgqueuer.adapters.persistence.query_helpers import (
 )
 from pgqueuer.domain import models, types
 from pgqueuer.domain.models import utc_now
+from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import (
     CronEntrypoint,
@@ -115,7 +116,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -128,7 +129,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -166,7 +167,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,

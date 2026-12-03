@@ -10,7 +10,7 @@ A **job** is a unit of work stored as a row in the `pgqueuer` table. Each job ha
 |-------|------|---------|
 | `id` | `int` | Auto-incrementing primary key |
 | `entrypoint` | `str` | Which handler should process this job |
-| `payload` | `bytes \| None` | Arbitrary data passed to the handler |
+| `payload` | `bytes \| None` | Data for the handler, stored as bytes |
 | `priority` | `int` | Higher values are dequeued first |
 | `status` | enum | Current lifecycle state (see below) |
 | `execute_after` | `timestamptz` | Earliest time the job can be picked up |
@@ -22,6 +22,15 @@ A **job** is a unit of work stored as a row in the `pgqueuer` table. Each job ha
 
 Jobs are created by calling `Queries.enqueue()` and processed by functions registered
 with `@pgq.entrypoint()`.
+
+The single-job form of `enqueue()` also accepts a pydantic model and stores its JSON.
+The batch form takes `bytes` only. The handler decodes the payload with an explicit call:
+
+```python
+class Order(BaseModel): id: int
+await queries.enqueue("ship_order", Order(id=1))  # stores b'{"id":1}'
+order = job.payload_as(Order)  # in the handler; raises ValueError on a bad payload
+```
 
 ---
 
