@@ -8,9 +8,10 @@ from pathlib import Path
 from mkdocs.config.defaults import MkDocsConfig
 
 
-def copy_agent_guide(docs_dir: Path, site_dir: Path) -> None:
-    shutil.copyfile(docs_dir / "agent-guide.md", site_dir / "agent-guide.md")
+def copy_agent_guide(root: Path, site_dir: Path) -> None:
+    skill = root / "pgqueuer" / ".agents" / "skills" / "pgqueuer" / "SKILL.md"
+    shutil.copyfile(skill, site_dir / "agent-guide.md")
 
 
 def on_post_build(config: MkDocsConfig) -> None:
-    copy_agent_guide(Path(config.docs_dir), Path(config.site_dir))
+    copy_agent_guide(Path(config.config_file_path).parent, Path(config.site_dir))

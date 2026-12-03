@@ -26,6 +26,7 @@ then walk me through it step by step.
 ```
 
 The guide covers PgQueuer's concepts, setup, configuration, and common fixes, so your agent can answer from the docs instead of improvising.
+In your project directory, run `uvx library-skills` to install the guide as an agent skill.
 
 ---
 
