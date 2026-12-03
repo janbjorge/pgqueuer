@@ -110,7 +110,7 @@ class PgQueuer:
     @classmethod
     def from_asyncpg_connection(
         cls,
-        connection: asyncpg.Connection,
+        connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
         channel: Channel | None = None,
         resources: MutableMapping[str, object] | None = None,
         settings: DBSettings | None = None,

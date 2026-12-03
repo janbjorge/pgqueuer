@@ -50,7 +50,7 @@ class AsyncpgDriver(Driver):
 
     def __init__(
         self,
-        connection: asyncpg.Connection,
+        connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
     ) -> None:
         self._shutdown = asyncio.Event()
         self._connection = connection
