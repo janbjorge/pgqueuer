@@ -58,8 +58,34 @@ the request. A client could then start any job that your worker runs.
 The app only enqueues jobs. A worker dequeues the jobs and runs them. Run the worker as a
 separate process with `pgq run`. The worker factory registers the
 `reset_email_by_user_name` entrypoint. [Deployment Patterns](../guides/deployment.md)
-shows a factory and the `pgq run` command. It also shows how to start the worker from
-your own code.
+shows a factory and the `pgq run` command.
+
+## Run the worker in the app process
+
+A separate `pgq run` process is the default. When one process must serve requests and run
+jobs, start the worker in the lifespan. `examples/fastapi_worker.py` does this:
+
+```python
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        async with create_pgqueuer() as pgq, asyncio.TaskGroup() as tasks:
+            app.state.pgq_queries = pgq.qm.queries
+            _ = tasks.create_task(pgq.run())
+            yield
+            pgq.shutdown.set()
+```
+
+`create_app(create_pgqueuer)` takes a factory like the one that `pgq run` takes. The
+factory yields a `PgQueuer` and registers its entrypoints. The route enqueues on
+`app.state.pgq_queries`, so the worker in the same process gets the job.
+
+`PgQueuer.run` does not change signal handlers, so uvicorn still stops on SIGINT and SIGTERM.
+Do not call `pgqueuer.run` without a `shutdown` event here. It replaces the handlers of
+uvicorn, so the first SIGTERM stops only the worker.
+
+- Each uvicorn process runs the lifespan. With `uvicorn --workers 4`, four PgQueuer workers run.
+- At shutdown, the lifespan waits until the running jobs finish. A long job delays the stop.
+- Nothing restarts a failed worker. `pgq run --restart-on-failure` does.
 
 ## Test a route without PostgreSQL
 
