@@ -13,6 +13,7 @@ PgQueuer turns PostgreSQL into a fast, reliable background job processor. Jobs l
 Already using a coding agent? Copy the onboarding prompt from the
 [PgQueuer documentation](https://janbjorge.github.io/pgqueuer/#let-an-agent-introduce-you).
 The prompt directs your agent to the maintained setup route and canonical docs.
+In your project directory, run `uvx library-skills` to install the PgQueuer guide as an agent skill.
 
 ## Features
 

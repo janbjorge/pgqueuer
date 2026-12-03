@@ -6,6 +6,7 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - 'tools/mkdocs_agent_guide.py'
+      - 'pgqueuer/.agents/skills/pgqueuer/SKILL.md'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 permissions:

@@ -1,3 +1,8 @@
+---
+name: pgqueuer
+description: Help a human understand, set up, or troubleshoot PgQueuer, the PostgreSQL-backed job queue for Python. Use when the user asks about PgQueuer jobs, entrypoints, workers, schedules, drivers, or the pgq CLI.
+---
+
 # PgQueuer agent guide
 
 Use this guide to help a human understand, set up, or troubleshoot PgQueuer.
