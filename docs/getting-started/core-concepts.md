@@ -44,7 +44,7 @@ When a job with `entrypoint="send_email"` is dequeued, PgQueuer calls this funct
 
     ```python
     import asyncio
-    from pgqueuer.models import Job
+    from pgqueuer import Job
 
     @pgq.entrypoint("resize_image")
     async def resize_image(job: Job) -> None:
@@ -120,7 +120,7 @@ A **schedule** is a cron-style recurring task. Schedules are stored in the
 `pgqueuer_schedules` table and managed by the `SchedulerManager`.
 
 ```python
-from pgqueuer.models import Schedule
+from pgqueuer import Schedule
 
 @pgq.schedule("hourly_report", "0 * * * *")
 async def hourly_report(schedule: Schedule) -> None:

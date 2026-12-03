@@ -5,7 +5,7 @@ import sys
 import asyncpg
 import uvloop
 
-from pgqueuer.queries import Queries
+from pgqueuer import Queries
 
 
 async def main(count: int) -> None:

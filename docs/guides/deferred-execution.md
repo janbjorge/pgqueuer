@@ -19,7 +19,7 @@ Enqueue a job that should execute one minute from now:
 
 ```python
 from datetime import timedelta
-from pgqueuer.queries import Queries
+from pgqueuer import Queries
 
 await Queries(driver).enqueue(
     "my_task",

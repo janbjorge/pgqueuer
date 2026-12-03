@@ -69,8 +69,7 @@ Define a consumer, register job handlers, and run:
 ```python
 from contextlib import asynccontextmanager
 import asyncpg
-from pgqueuer import PgQueuer
-from pgqueuer.models import Job
+from pgqueuer import Job, PgQueuer
 
 @asynccontextmanager
 async def main():

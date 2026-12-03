@@ -15,9 +15,7 @@ You pass a mutable mapping when constructing `PgQueuer` (or `QueueManager` direc
 ```python
 import asyncpg
 from contextlib import asynccontextmanager
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Context, Job
+from pgqueuer import AsyncpgDriver, Context, Job, PgQueuer
 
 @asynccontextmanager
 async def build_pgqueuer():
@@ -52,8 +50,7 @@ If you implement a custom executor (`AbstractEntrypointExecutor`), the `execute(
 method receives the `Context`:
 
 ```python
-from pgqueuer.executors import AbstractEntrypointExecutor
-from pgqueuer.models import Job, Context
+from pgqueuer import AbstractEntrypointExecutor, Context, Job
 
 class LoggingExecutor(AbstractEntrypointExecutor):
     async def execute(self, job: Job, context: Context) -> None:
@@ -112,7 +109,7 @@ Scheduled tasks follow the same rule: annotate a parameter as `ScheduleContext` 
 injected automatically.
 
 ```python
-from pgqueuer.models import Schedule, ScheduleContext
+from pgqueuer import Schedule, ScheduleContext
 
 @pgq.schedule("refresh_cache", "*/5 * * * *")
 async def refresh_cache(schedule: Schedule, ctx: ScheduleContext) -> None:
@@ -131,9 +128,7 @@ async def simple_task(schedule: Schedule) -> None:
 ## Testing with resources
 
 ```python
-from pgqueuer import QueueManager
-from pgqueuer.models import Context, Job
-from pgqueuer.queries import Queries
+from pgqueuer import Context, Job, Queries, QueueManager
 
 qm = QueueManager(Queries(driver), resources={"flag": "test"})
 

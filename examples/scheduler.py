@@ -4,10 +4,7 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Schedule
-from pgqueuer.queries import Queries
-from pgqueuer.sm import SchedulerManager
+from pgqueuer import AsyncpgDriver, Queries, Schedule, SchedulerManager
 
 
 @asynccontextmanager

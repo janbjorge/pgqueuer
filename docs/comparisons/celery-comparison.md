@@ -42,9 +42,7 @@ celery -A celery_app worker -l info
 import json
 import asyncpg
 from contextlib import asynccontextmanager
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Job
+from pgqueuer import AsyncpgDriver, Job, PgQueuer
 
 @asynccontextmanager
 async def create_pgq():
@@ -78,8 +76,7 @@ print(result.id)
 
 ```python
 import asyncpg
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.queries import Queries
+from pgqueuer import AsyncpgDriver, Queries
 
 async def main() -> None:
     conn = await asyncpg.connect()
@@ -119,9 +116,7 @@ celery -A celery_scheduled worker -B -l info
 ```python
 import asyncpg
 from contextlib import asynccontextmanager
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Schedule
+from pgqueuer import AsyncpgDriver, PgQueuer, Schedule
 
 @asynccontextmanager
 async def create_pgq():
@@ -153,10 +148,7 @@ print(result.get())
 
 ```python
 import asyncpg
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.queries import Queries
-from pgqueuer.core.completion import CompletionWatcher
+from pgqueuer import AsyncpgDriver, CompletionWatcher, PgQueuer, Queries
 
 async def wait_for_job() -> None:
     conn = await asyncpg.connect()

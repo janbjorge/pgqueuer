@@ -138,8 +138,7 @@ environment variables always keep control.
 The same knobs are available in code through the pool factories:
 
 ```python
-from pgqueuer.adapters.connections import create_asyncpg_pool, create_psycopg_pool
-from pgqueuer.domain.settings import ConnectionSettings
+from pgqueuer import ConnectionSettings, create_asyncpg_pool, create_psycopg_pool
 
 async with create_asyncpg_pool(settings=ConnectionSettings(pool_max_size=10)) as pool:
     ...

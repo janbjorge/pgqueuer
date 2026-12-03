@@ -6,10 +6,8 @@ from datetime import UTC, datetime
 
 import asyncpg
 
-from pgqueuer import PgQueuer
+from pgqueuer import AsyncpgDriver, Context, Job, PgQueuer, Schedule
 from pgqueuer.core.logconfig import logger
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Context, Job, Schedule
 
 
 async def create_pgqueuer() -> PgQueuer:
