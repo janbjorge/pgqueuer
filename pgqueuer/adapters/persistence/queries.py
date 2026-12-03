@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 from typing import assert_never
 
-from pydantic import BaseModel
 from pydantic_core import to_json
 
 from pgqueuer.adapters.drivers.asyncpg import AsyncpgDriver, AsyncpgPoolDriver
@@ -28,6 +27,7 @@ from pgqueuer.adapters.persistence import (
 )
 from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
 from pgqueuer.domain import errors, models, types
+from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
@@ -348,7 +348,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | BaseModel | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -361,7 +361,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | BaseModel | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -399,7 +399,7 @@ class Queries:
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | BaseModel | None | list[bytes | None],
+        payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,
@@ -919,7 +919,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | BaseModel | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -932,7 +932,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | BaseModel | None,
+        payload: EnqueuePayload,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -970,7 +970,7 @@ class SyncQueries:
     def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | BaseModel | None | list[bytes | None],
+        payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,

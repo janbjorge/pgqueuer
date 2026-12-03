@@ -5,9 +5,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TypeVar
 
-from pydantic import BaseModel
-
-from pgqueuer.domain.payload import encode_payload
+from pgqueuer.domain.payload import EnqueuePayload, encode_payload
 from pgqueuer.domain.types import JobId
 
 T = TypeVar("T")
@@ -33,7 +31,7 @@ class NormedEnqueueParam:
 
 def normalize_enqueue_params(
     entrypoint: str | list[str],
-    payload: bytes | BaseModel | None | list[bytes | None],
+    payload: EnqueuePayload | list[bytes | None],
     priority: int | list[int],
     execute_after: timedelta | None | list[timedelta | None] = None,
     dedupe_key: str | list[str | None] | None = None,
