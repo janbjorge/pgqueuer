@@ -1385,6 +1385,24 @@ async def test_queries_from_asyncpg_pool(dsn: str) -> None:
         await pool.close()
 
 
+async def test_enqueue_on_pool_connection_follows_its_transaction(
+    dsn: str, apgdriver: db.Driver
+) -> None:
+    """An enqueue on an acquired pool connection commits and rolls back with its transaction."""
+    async with asyncpg.create_pool(dsn=dsn) as pool, pool.acquire() as connection:
+        q = queries.Queries(db.AsyncpgDriver(connection))  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError):  # noqa: PT012 - the raise must leave the transaction
+            async with connection.transaction():
+                await q.enqueue("rolled_back", None)
+                raise RuntimeError
+        async with connection.transaction():
+            await q.enqueue("committed", None)
+
+    assert [(x.entrypoint, x.count) for x in await queries.Queries(apgdriver).queue_size()] == [
+        ("committed", 1)
+    ]
+
+
 async def test_queries_from_psycopg_connection(dsn: str) -> None:
     """Test creating Queries from a psycopg async connection."""
     connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
