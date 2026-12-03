@@ -7,6 +7,7 @@ import dataclasses
 from datetime import timedelta
 from typing import Literal, overload
 
+from pydantic import BaseModel
 from pydantic_core import to_json
 
 from pgqueuer.adapters.inmemory.driver import InMemoryDriver
@@ -115,7 +116,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: bytes | BaseModel | None,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -128,7 +129,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str,
-        payload: bytes | None,
+        payload: bytes | BaseModel | None,
         priority: int = 0,
         execute_after: timedelta | None = None,
         dedupe_key: str | None = None,
@@ -166,7 +167,7 @@ class InMemoryQueries:
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: bytes | BaseModel | None | list[bytes | None],
         priority: int | list[int] = 0,
         execute_after: timedelta | None | list[timedelta | None] = None,
         dedupe_key: str | list[str | None] | None = None,

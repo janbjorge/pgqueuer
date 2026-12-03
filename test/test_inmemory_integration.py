@@ -8,8 +8,8 @@ from datetime import timedelta
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
-from pgqueuer.domain.models import Job
-from pgqueuer.domain.types import QueueEntrypoint, QueueExecutionMode, QueueManagerId
+from pgqueuer.domain.models import Job, JobStatusRow
+from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueExecutionMode, QueueManagerId
 
 # ---------------------------------------------------------------------------
 # PgQueuer.in_memory() factory
@@ -51,6 +51,24 @@ async def test_qm_drain_processes_all_jobs() -> None:
     )
 
     assert len(processed) == n
+
+
+async def test_handler_reads_model_payload() -> None:
+    """A handler reads an enqueued model back with job.payload_as."""
+    pq = PgQueuer.in_memory()
+    queries = pq.qm.queries
+    assert isinstance(queries, InMemoryQueries)
+    sent = JobStatusRow(job_id=JobId(1), status="queued")
+    received: list[JobStatusRow] = []
+
+    @pq.entrypoint("model_ep")
+    async def handler(job: Job) -> None:
+        received.append(job.payload_as(JobStatusRow))
+
+    await queries.enqueue("model_ep", sent)
+    await pq.qm.run(mode=QueueExecutionMode.drain)
+
+    assert received == [sent]
 
 
 # ---------------------------------------------------------------------------

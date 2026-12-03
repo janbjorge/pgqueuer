@@ -193,7 +193,7 @@ Arrows denote dependency, not communication flow.
 | JobId, ScheduleId, QueueManagerId, HealthCheckId, Slot | Value Object | `NewType` identities (`domain/types.py`) |
 | Priority         | Value Object | Plain `int` ordering weight. A quantity, not an identity, so no `NewType`, same as `attempts` and `concurrency_limit` |
 | Entrypoint       | Value Object | Name binding a job to its registered handler (`QueueEntrypoint`); schedules use the `CronEntrypoint` variant |
-| Payload          | Value Object | Opaque `bytes`; the library ships no serializer (ADR-0009) |
+| Payload          | Value Object | `bytes` at the port and in storage; single-job `enqueue()` also takes a pydantic model and stores its JSON (ADR-0009) |
 | Headers          | Value Object | Side-channel dict for tracing propagation      |
 | Job status       | Value Object | `queued / picked / successful / exception / canceled / deleted / failed` |
 | CronExpression   | Value Object | When a Schedule fires                          |
