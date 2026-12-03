@@ -14,12 +14,40 @@
 
 ## v2.3.0
 
+### Added
+
+- The single-job form of `enqueue()` on `Queries`, `SyncQueries` and
+  `InMemoryQueries` accepts a pydantic model and stores its JSON as bytes.
+  `Job.payload_as(Model)` decodes the payload in the handler. It raises
+  `ValueError` when the payload is `None` or does not validate. The batch form
+  and `QueueRepositoryPort` stay `bytes` (#1239).
+- `pgqueuer` exports the names that the docs import:
+  `AbstractEntrypointExecutor`, `CompletionWatcher`, `ConnectionSettings`,
+  `Context`, `LogfireTracing`, `OpenTelemetryTracing`, `QueueExecutionMode`,
+  `Schedule`, `ScheduleContext`, `SentryTracing`, `SyncPsycopgDriver`,
+  `SyncQueries`, `connect_asyncpg`, `create_asyncpg_pool` and
+  `create_psycopg_pool`. The old import paths still work (#1235).
+- The wheel ships the agent guide as an agent skill,
+  `pgqueuer/.agents/skills/pgqueuer/SKILL.md`. Run `uvx library-skills` in your
+  project directory to install it (#1238).
+- Docs: a FastAPI integration guide, with a worker in the app lifespan, and a
+  transactional enqueue on a connection from an asyncpg pool (#1236, #1237,
+  #1241).
+
 ### Fixed
 
 - A cancel of a picked job is stored in the new column `cancel_requested`. A
   worker that takes over the job after a crash, or after a lost NOTIFY, logs it
   `canceled` and does not run it (#1088). `pgq upgrade` adds the column.
   Workers do not start until it exists.
+- `PsycopgDriver` runs one `add_listener` or `remove_listener` call at a time.
+  Before, two adds for a new channel at the same time kept only one callback.
+  An add during the removal of the last callback of a channel left the new
+  callback without notifications (#1224).
+- `AsyncpgDriver`, `Queries.from_asyncpg_connection` and
+  `PgQueuer.from_asyncpg_connection` accept a connection from `pool.acquire()`.
+  Before, strict mypy rejected that connection. Only the type hint changes
+  (#1240).
 
 ### Changed
 
