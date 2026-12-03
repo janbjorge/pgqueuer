@@ -11,9 +11,7 @@ The simplest deployment: one process, one `QueueManager`.
 # myapp.py
 from contextlib import asynccontextmanager
 import asyncpg
-from pgqueuer import PgQueuer
-from pgqueuer.db import AsyncpgDriver
-from pgqueuer.models import Job
+from pgqueuer import AsyncpgDriver, Job, PgQueuer
 
 @asynccontextmanager
 async def main():

@@ -59,8 +59,7 @@ from contextlib import asynccontextmanager
 import asyncpg
 from fastapi import Depends, FastAPI
 
-from pgqueuer.db import AsyncpgPoolDriver
-from pgqueuer.queries import Queries
+from pgqueuer import AsyncpgPoolDriver, Queries
 from pgqueuer.web import create_web_router
 
 

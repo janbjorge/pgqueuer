@@ -71,7 +71,7 @@ Built on psycopg's async connection API.
 
 ```python
 import psycopg
-from pgqueuer.db import PsycopgDriver
+from pgqueuer import PsycopgDriver
 
 conn = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
 driver = PsycopgDriver(conn)
@@ -111,8 +111,7 @@ consumers and internals require an async driver.
 
 ```python
 import psycopg
-from pgqueuer.db import SyncPsycopgDriver
-from pgqueuer.queries import SyncQueries
+from pgqueuer import SyncPsycopgDriver, SyncQueries
 
 conn = psycopg.connect(dsn, autocommit=True)
 driver = SyncPsycopgDriver(conn)

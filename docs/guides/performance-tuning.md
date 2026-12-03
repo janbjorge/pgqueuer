@@ -52,7 +52,7 @@ For high-throughput deployments, use a connection pool driver instead of a singl
 
 ```python
 import asyncpg
-from pgqueuer.db import AsyncpgPoolDriver
+from pgqueuer import AsyncpgPoolDriver
 
 pool = await asyncpg.create_pool(min_size=5, max_size=20)
 driver = AsyncpgPoolDriver(pool)

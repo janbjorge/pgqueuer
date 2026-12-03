@@ -115,9 +115,7 @@ async with connection.transaction():
 
 ```python
 import asyncio
-from pgqueuer import PgQueuer
-from pgqueuer.models import Job
-from pgqueuer.domain.types import QueueExecutionMode
+from pgqueuer import Job, PgQueuer, QueueExecutionMode
 
 async def main() -> None:
     pq = PgQueuer.in_memory()

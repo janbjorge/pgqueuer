@@ -3,9 +3,7 @@ from typing import cast
 import psycopg
 from flask import Flask, Response, g, jsonify, request
 
-from pgqueuer import DBSettings
-from pgqueuer.db import SyncPsycopgDriver
-from pgqueuer.queries import SyncQueries
+from pgqueuer import DBSettings, SyncPsycopgDriver, SyncQueries
 
 
 def create_app() -> Flask:

@@ -30,8 +30,7 @@ Raise `RetryRequested` from your handler when you detect a transient failure:
 
 ```python
 from datetime import timedelta
-from pgqueuer import PgQueuer, Job
-from pgqueuer.errors import RetryRequested
+from pgqueuer import Job, PgQueuer, RetryRequested
 
 pgq = PgQueuer(driver)
 
@@ -89,8 +88,7 @@ converts exceptions into `RetryRequested` with exponential backoff:
 
 ```python
 from datetime import timedelta
-from pgqueuer import PgQueuer, Job
-from pgqueuer.executors import DatabaseRetryEntrypointExecutor
+from pgqueuer import DatabaseRetryEntrypointExecutor, Job, PgQueuer
 
 pgq = PgQueuer(driver)
 

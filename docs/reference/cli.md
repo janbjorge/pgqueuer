@@ -641,8 +641,7 @@ Bare awaitables and sync context managers are **not** accepted; passing one rais
 
 ```python
 from contextlib import asynccontextmanager
-from pgqueuer import PgQueuer
-from pgqueuer.adapters.connections import connect_asyncpg
+from pgqueuer import PgQueuer, connect_asyncpg
 
 @asynccontextmanager
 async def create_pgqueuer():

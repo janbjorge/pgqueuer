@@ -13,8 +13,7 @@
 ## Basic usage
 
 ```python
-from pgqueuer.core.completion import CompletionWatcher
-from pgqueuer.queries import Queries
+from pgqueuer import CompletionWatcher, Queries
 
 queries = Queries(driver)
 
@@ -63,7 +62,7 @@ The watcher monitors a job's progression until it reaches a **terminal state**:
 
 ```python
 from asyncio import gather
-from pgqueuer.core.completion import CompletionWatcher
+from pgqueuer import CompletionWatcher
 
 image_ids   = await qm.queries.enqueue(["render_img"]   * 20, [b"..."] * 20, [0] * 20)
 report_ids  = await qm.queries.enqueue(["generate_pdf"] * 10, [b"..."] * 10, [0] * 10)
@@ -94,9 +93,7 @@ Block until every supplied job finishes; return statuses in the same order as th
 ```python
 import asyncio
 from datetime import timedelta
-from pgqueuer import db, models
-from pgqueuer.core.completion import CompletionWatcher
-from pgqueuer.queries import Queries
+from pgqueuer import CompletionWatcher, Queries, db, models
 
 
 async def wait_for_all(
