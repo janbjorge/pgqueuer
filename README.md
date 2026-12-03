@@ -148,7 +148,7 @@ The in-memory adapter has no durability or multi-process coordination, so use th
 | [Drivers](docs/reference/drivers.md) | asyncpg, psycopg async/sync: choosing and configuring |
 | [Architecture](docs/reference/architecture.md) | Ports & adapters, `SKIP LOCKED`, design decisions |
 | [Observability](docs/integrations/prometheus.md) | Prometheus metrics, [tracing](docs/integrations/tracing.md), and the dashboard |
-| [Framework integration](examples/) | FastAPI ([example](examples/fastapi_usage.py)) and Flask ([example](examples/flask_sync_usage.py)) |
+| [Framework integration](examples/) | FastAPI ([guide](docs/integrations/fastapi.md), [example](examples/fastapi_usage.py)) and Flask ([example](examples/flask_sync_usage.py)) |
 
 ## Monitor your queues
 

@@ -37,16 +37,12 @@ async def test_enqueue_and_size(
     assert sum(row["count"] for row in r1.json()) == 0
 
     # Enqueue job
-    params: dict[str, str | int] = {"entrypoint": "sync-test", "payload": "data", "priority": 1}
-    r2 = client.post(
-        "/enqueue",
-        params=params,
-    )
-    assert r2.status_code == HTTPStatus.OK
-    job_ids = r2.json()["job_ids"]
-    assert len(job_ids) == 1
+    r2 = client.post("/reset_password_email", params={"user_name": "alice"})
+    assert r2.status_code == HTTPStatus.CREATED
 
     # Check size after enqueue
     r3 = client.get("/queue-size")
     assert r3.status_code == HTTPStatus.OK
-    assert any(row["entrypoint"] == "sync-test" and row["count"] == 1 for row in r3.json())
+    assert any(
+        row["entrypoint"] == "reset_email_by_user_name" and row["count"] == 1 for row in r3.json()
+    )
