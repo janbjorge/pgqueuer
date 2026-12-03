@@ -50,6 +50,12 @@ async def test_enqueue_single(queries: InMemoryQueries) -> None:
     assert stats[0].status == "queued"
 
 
+async def test_enqueue_keeps_bytearray_payload(queries: InMemoryQueries) -> None:
+    """The in-memory queue keeps a bytearray payload unchanged."""
+    [job_id] = await queries.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
+    assert queries.job_table.rows[job_id].payload == b"x"
+
+
 def test_fastapi_example_enqueues_without_postgres() -> None:
     """The example route enqueues into in-memory queries that dependency_overrides supplies."""
     queries = InMemoryQueries(driver=InMemoryDriver())

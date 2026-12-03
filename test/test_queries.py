@@ -45,6 +45,15 @@ def test_sync_enqueue_rejects_short_payload_without_null_padding(pgdriver: db.Sy
     assert sum(x.count for x in q.queue_size()) == 1
 
 
+async def test_enqueue_stores_bytearray_and_memoryview_payload(apgdriver: db.Driver) -> None:
+    """PostgreSQL stores a bytearray or memoryview payload as bytes."""
+    q = queries.Queries(apgdriver)
+    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
+    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]
+    rows = await fetch_jobs_by_id(apgdriver, [x_id, y_id])
+    assert (rows[x_id]["payload"], rows[y_id]["payload"]) == (b"x", b"y")
+
+
 @pytest.mark.parametrize("N", (1, 2, 64))
 async def test_queries_next_jobs(
     apgdriver: db.Driver,

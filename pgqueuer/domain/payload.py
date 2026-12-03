@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TypeAlias, TypeVar, assert_never
+from typing import TypeAlias, TypeVar
 
 from pydantic import BaseModel
 
@@ -14,13 +14,9 @@ EnqueuePayload: TypeAlias = bytes | BaseModel | None
 
 def encode_payload(payload: EnqueuePayload) -> bytes | None:
     """Return the stored form of *payload*. A model becomes its JSON."""
-    if payload is None:
-        return None
-    if isinstance(payload, bytes):
-        return payload
     if isinstance(payload, BaseModel):
         return payload.model_dump_json().encode()
-    assert_never(payload)
+    return payload
 
 
 def decode_payload(payload: bytes | None, model: type[PayloadModel]) -> PayloadModel:
