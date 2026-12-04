@@ -26,45 +26,45 @@ commands, examples, and configuration live at
 6. Confirm that the first job completes before offering reliability,
    scheduling, observability, or deployment features.
 
-[When to Use PgQueuer]: https://janbjorge.github.io/pgqueuer/getting-started/when-to-use/
-[Core Concepts]: https://janbjorge.github.io/pgqueuer/getting-started/core-concepts/
-[Installation]: https://janbjorge.github.io/pgqueuer/getting-started/installation/
-[Quick Start]: https://janbjorge.github.io/pgqueuer/getting-started/quickstart/
+[When to Use PgQueuer]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/getting-started/when-to-use.md
+[Core Concepts]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/getting-started/core-concepts.md
+[Installation]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/getting-started/installation.md
+[Quick Start]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/getting-started/quickstart.md
 
 ## Route questions to canonical pages
 
 - Driver selection and connection patterns:
-  <https://janbjorge.github.io/pgqueuer/reference/drivers/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/drivers.md>
 - CLI commands and schema management:
-  <https://janbjorge.github.io/pgqueuer/reference/cli/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/cli.md>
 - Retries and failure handling:
-  <https://janbjorge.github.io/pgqueuer/guides/reliability/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/reliability.md>
 - Scheduling:
-  <https://janbjorge.github.io/pgqueuer/guides/scheduling/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/scheduling.md>
 - Concurrency:
-  <https://janbjorge.github.io/pgqueuer/guides/concurrency-control/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/concurrency-control.md>
 - Testing without PostgreSQL:
-  <https://janbjorge.github.io/pgqueuer/reference/in-memory/>
-- FastAPI apps: <https://janbjorge.github.io/pgqueuer/integrations/fastapi/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/in-memory.md>
+- FastAPI apps: <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/integrations/fastapi.md>
 - Deployment and performance:
-  <https://janbjorge.github.io/pgqueuer/guides/deployment/> and
-  <https://janbjorge.github.io/pgqueuer/guides/performance-tuning/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/deployment.md> and
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/performance-tuning.md>
 - Monitoring a live queue from an agent: the `pgq` inspection commands
   (`size`, `throughput`, `log`, `jobs`, `stale`, `workers`, `backlog`,
   `tables`, `schedules`), each with `--json`:
-  <https://janbjorge.github.io/pgqueuer/reference/cli/>
+  <https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/cli.md>
 
 ## Troubleshooting route
 
 Start with
-<https://janbjorge.github.io/pgqueuer/development/troubleshooting/>.
+<https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/development/troubleshooting.md>.
 For schema errors, also read the [CLI reference]. For delayed or sleeping
 workers, also read [Performance Tuning]. For held or retried jobs, read
 [Reliability].
 
-[CLI reference]: https://janbjorge.github.io/pgqueuer/reference/cli/
-[Performance Tuning]: https://janbjorge.github.io/pgqueuer/guides/performance-tuning/
-[Reliability]: https://janbjorge.github.io/pgqueuer/guides/reliability/
+[CLI reference]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/cli.md
+[Performance Tuning]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/performance-tuning.md
+[Reliability]: https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/reliability.md
 
 Ask for the exact exception, command output, driver, and transaction context
 before diagnosing. Prefer a documented check over a speculative fix.
