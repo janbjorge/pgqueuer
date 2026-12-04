@@ -22,6 +22,9 @@ PgQueuer does not provide DAG or workflow orchestration.
 - [Deployment](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/deployment.md): Worker processes, scaling, shutdown, and schema upgrades
 - [Performance tuning](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/performance-tuning.md): Batching, connections, durability, and vacuum
 - [Job cancellation](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/job-cancellation.md): Queued and in-progress cancellation
+- [Scheduling](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/scheduling.md): Recurring tasks from cron expressions
+- [Concurrency control](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/guides/concurrency-control.md): Entrypoint limits, serialized processing, and global limits
+- [Driver troubleshooting](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/development/troubleshooting.md): Connection, transaction, and driver checks
 
 ## Integrations
 
@@ -36,6 +39,7 @@ PgQueuer does not provide DAG or workflow orchestration.
 - [Drivers](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/drivers.md): asyncpg and psycopg connection adapters
 - [CLI](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/cli.md): Schema, worker, dashboard, and administration commands
 - [Database permissions](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/database-permissions.md): Runtime and schema-management privileges
+- [In-memory adapter](https://raw.githubusercontent.com/janbjorge/pgqueuer/main/docs/reference/in-memory.md): Queue backend for tests without PostgreSQL
 
 ## Optional
 
