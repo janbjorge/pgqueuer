@@ -12,6 +12,7 @@ from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.executors import DatabaseRetryEntrypointExecutor
 from pgqueuer.db import AsyncpgDriver
+from pgqueuer.domain.errors import DuplicateJobError
 from pgqueuer.domain.models import Job
 from pgqueuer.domain.types import QueueEntrypoint, QueueExecutionMode, QueueManagerId
 from pgqueuer.ports.repository import EntrypointExecutionParameter
@@ -160,6 +161,22 @@ async def test_inmemory_requeue_ignores_non_failed(queries: InMemoryQueries) -> 
     await queries.requeue_jobs([jobs[0].id])
     failed = await queries.list_failed_jobs()
     assert len(failed) == 0
+
+
+async def test_inmemory_requeue_of_failed_job_with_live_dedupe_key_raises(
+    queries: InMemoryQueries,
+) -> None:
+    """A requeue that hits a dedupe key held by a newer job raises DuplicateJobError."""
+    await queries.enqueue("ep", b"old", dedupe_key="k")
+    (job,) = await queries.dequeue(
+        10, {QueueEntrypoint("ep"): ep()}, QueueManagerId(uuid.uuid4()), None, timedelta(seconds=30)
+    )
+    await queries.log_jobs([(job, "failed", None)])
+    await queries.enqueue("ep", b"new", dedupe_key="k")
+
+    with pytest.raises(DuplicateJobError):
+        await queries.requeue_jobs([job.id])
+    assert [failed.id for failed in await queries.list_failed_jobs()] == [job.id]
 
 
 async def test_inmemory_list_failed_ordered_by_created(queries: InMemoryQueries) -> None:
@@ -370,6 +387,23 @@ async def test_requeue_resets_attempts_postgres(apgdriver: AsyncpgDriver) -> Non
         await pgq2.run(dequeue_timeout=timedelta(seconds=0.1), mode=QueueExecutionMode.drain)
 
     assert attempts_seen[0] == 0
+
+
+async def test_requeue_of_failed_job_with_live_dedupe_key_raises_postgres(
+    apgdriver: AsyncpgDriver,
+) -> None:
+    """A requeue that hits a dedupe key held by a newer job raises DuplicateJobError."""
+    queries = Queries(apgdriver)
+    await queries.enqueue("ep", b"old", dedupe_key="k")
+    (job,) = await queries.dequeue(
+        10, {QueueEntrypoint("ep"): ep()}, QueueManagerId(uuid.uuid4()), None, timedelta(seconds=30)
+    )
+    await queries.log_jobs([(job, "failed", None)])
+    await queries.enqueue("ep", b"new", dedupe_key="k")
+
+    with pytest.raises(DuplicateJobError):
+        await queries.requeue_jobs([job.id])
+    assert [failed.id for failed in await queries.list_failed_jobs()] == [job.id]
 
 
 async def test_database_retry_executor_then_hold(apgdriver: AsyncpgDriver) -> None:

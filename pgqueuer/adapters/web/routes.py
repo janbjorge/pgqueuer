@@ -11,6 +11,7 @@ try:
     from fastapi.responses import (
         FileResponse,
         HTMLResponse,
+        PlainTextResponse,
         RedirectResponse,
         StreamingResponse,
     )
@@ -30,7 +31,7 @@ from pgqueuer.core.insights import (
     QueueManagementService,
     default_stale_threshold,
 )
-from pgqueuer.domain import models, types
+from pgqueuer.domain import errors, models, types
 
 
 def static_media_type(filename: str) -> str | None:
@@ -561,7 +562,15 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         form = await request.form()
         ids = [types.JobId(int(raw)) for raw in form.getlist("ids") if isinstance(raw, str)]
         if ids:
-            await management.requeue(ids)
+            try:
+                await management.requeue(ids)
+            except errors.DuplicateJobError:
+                # htmx swaps 409 only with the htmx-config in base.html.
+                return PlainTextResponse(
+                    "Requeue refused: a newer job holds the dedupe key of a selected job.",
+                    status_code=409,
+                    headers={"HX-Reswap": "afterbegin"},
+                )
         return Response(status_code=204, headers={"HX-Refresh": "true"})
 
     root_router.include_router(router)

@@ -550,9 +550,11 @@ class Queries:
         """Move failed jobs back to queued status for reprocessing.
 
         Resets attempts to 0 and sets execute_after to NOW().
-        Only affects jobs with status ``'failed'``.
+        Only affects jobs with status ``'failed'``. Raises ``DuplicateJobError``
+        when a newer job holds a job's dedupe key; the call then moves no job.
         """
-        requeued = await self.driver.fetch(self.qbq.build_requeue_jobs_query(), ids)
+        with raising_duplicate_job([]):
+            requeued = await self.driver.fetch(self.qbq.build_requeue_jobs_query(), ids)
         # The statement-level trigger cannot tell UPDATEs apart, so it stays silent on them.
         if requeued:
             await self.notify_table_changed("update")

@@ -290,10 +290,7 @@ class InMemoryQueries:
         await self.emit_table_changed("update")
 
     async def requeue_jobs(self, ids: list[JobId]) -> None:
-        pending = self.job_table.claim_requeue(
-            ids,
-            f"{self.settings.queue_table}_unique_dedupe_key",
-        )
+        pending = self.job_table.claim_requeue(ids)
         now = utc_now()
         for row in pending:
             self.job_table.apply_requeue(row, now)
