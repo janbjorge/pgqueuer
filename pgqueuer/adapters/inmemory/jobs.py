@@ -11,7 +11,6 @@ from pgqueuer.adapters.persistence.query_helpers import (
     NormedEnqueueParam,
     reject_repeated_dedupe_keys,
 )
-from pgqueuer.adapters.persistence.sqlstate import SqlState
 from pgqueuer.domain import errors, models
 from pgqueuer.domain.types import (
     JOB_STATUS,
@@ -28,15 +27,6 @@ from pgqueuer.ports.repository import EntrypointExecutionParameter
 def job_status_rank(status: JOB_STATUS) -> int:
     """Declaration order of ``pgqueuer_status``, which is how PostgreSQL sorts it."""
     return get_args(JOB_STATUS).index(status)
-
-
-class UniqueViolation(Exception):  # noqa: N818 - mirrors psycopg.errors.UniqueViolation
-    """Unique violation of the dedupe index, SQLSTATE 23505."""
-
-    def __init__(self, constraint_name: str) -> None:
-        super().__init__(f'duplicate key value violates unique constraint "{constraint_name}"')
-        self.sqlstate = SqlState.UNIQUE_VIOLATION
-        self.constraint_name = constraint_name
 
 
 @dataclasses.dataclass(slots=True)
@@ -488,7 +478,7 @@ class JobTable:
         self.lane(row.entrypoint).add(row)
         return row
 
-    def claim_requeue(self, ids: list[JobId], constraint: str) -> list[JobRow]:
+    def claim_requeue(self, ids: list[JobId]) -> list[JobRow]:
         claimed: set[str] = set()
         pending: list[JobRow] = []
         seen: set[int] = set()
@@ -500,18 +490,18 @@ class JobTable:
             row = self.rows.get(job_id)
             if row is None or row.status != "failed":
                 continue
-            self.reserve_requeue_key(row, claimed, constraint)
+            self.reserve_requeue_key(row, claimed)
             pending.append(row)
         return pending
 
-    def reserve_requeue_key(self, row: JobRow, claimed: set[str], constraint: str) -> None:
+    def reserve_requeue_key(self, row: JobRow, claimed: set[str]) -> None:
         key = self.dedupe.key_for(row.id)
         if key is None:
             return
         holder = self.dedupe.holder(key)
         if (holder is not None and holder != row.id) or key in claimed:
             # One conflict aborts the call. Earlier rows stay failed.
-            raise UniqueViolation(constraint)
+            raise errors.DuplicateJobError([])
         claimed.add(key)
 
     def apply_requeue(self, row: JobRow, now: datetime) -> None:

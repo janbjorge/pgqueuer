@@ -337,8 +337,6 @@ forbidden_modules = ["pgqueuer.adapters.persistence"]
 ignore_imports = [
     # The in-memory adapter reuses the pure enqueue and dedupe helpers.
     "pgqueuer.adapters.inmemory.jobs -> pgqueuer.adapters.persistence.query_helpers",
-    # It raises the same SQLSTATE code as Postgres on a duplicate key.
-    "pgqueuer.adapters.inmemory.jobs -> pgqueuer.adapters.persistence.sqlstate",
     # SchemaManagementPort requires qbe, so the adapter keeps the query builders.
     "pgqueuer.adapters.inmemory.queries -> pgqueuer.adapters.persistence.qb",
     # The in-memory adapter reuses the pure enqueue and tracing helpers.

@@ -12,6 +12,18 @@
 
 ---
 
+## v2.3.1
+
+### Fixed
+
+- `requeue_jobs` on `Queries` and `InMemoryQueries` raises `DuplicateJobError`
+  when a newer job holds the dedupe key of a failed job, and moves no job.
+  The dashboard answers `409` with a message. Before, `Queries` raised the
+  driver's unique violation, `InMemoryQueries` its own `UniqueViolation`, and
+  the dashboard answered `500` and showed nothing.
+
+---
+
 ## v2.3.0
 
 ### Added

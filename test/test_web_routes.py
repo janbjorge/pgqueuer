@@ -251,6 +251,20 @@ class TestActions:
         assert refreshed is not None
         assert refreshed.status == "queued"
 
+    async def test_requeue_with_live_dedupe_key_answers_409(
+        self, client: httpx.AsyncClient, queries: InMemoryQueries
+    ) -> None:
+        await queries.enqueue("ep", None, dedupe_key="k")
+        (job,) = await dequeue_all(queries, "ep")
+        await queries.log_jobs([(job, "failed", None)])
+        await queries.enqueue("ep", None, dedupe_key="k")
+
+        response = await client.post("/jobs/requeue", data={"ids": str(job.id)})
+        assert response.status_code == 409
+        assert "dedupe key" in response.text
+        assert response.headers["HX-Reswap"] == "afterbegin"
+        assert [failed.id for failed in await queries.list_failed_jobs()] == [job.id]
+
     async def test_requeue_without_ids_is_noop(self, client: httpx.AsyncClient) -> None:
         assert (await client.post("/jobs/requeue", data={})).status_code == 204
 

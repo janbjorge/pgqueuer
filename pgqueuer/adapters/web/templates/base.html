@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"409","swap":true,"error":true},{"code":"[23]..","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
   <title>{% block title %}pgqueuer{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('web_static', filename='style.css') }}">
   <script>
