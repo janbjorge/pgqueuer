@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
+import textwrap
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -17,13 +20,24 @@ from pgqueuer.domain.settings import DBSettings
 from test.helpers import env_from_dsn
 
 
+def quickstart_block(tab: str) -> str:
+    """Return the Python code under a tab of the Quick Start page."""
+    page = Path("docs/getting-started/quickstart.md").read_text(encoding="utf-8")
+    block = re.search(
+        rf'^=== "{re.escape(tab)}"\n\n    ```python\n(.*?)^    ```', page, re.MULTILINE | re.DOTALL
+    )
+    assert block, f'The Quick Start has no Python block under the tab "{tab}".'
+    return textwrap.dedent(block[1])
+
+
 @pytest.mark.skipif(
     sys.platform.startswith("win"), reason="SIGINT process signaling differs on Windows"
 )
-def test_cli_run_handles_sigint_gracefully(dsn: str) -> None:
+@pytest.mark.parametrize("tab", [None, "asyncpg", "asyncpg pool", "psycopg"])
+def test_cli_run_handles_sigint_gracefully(dsn: str, tmp_path: Path, tab: str | None) -> None:
     """
-    Spawn the CLI worker using the examples.consumer:main factory and ensure it
-    shuts down cleanly when sent SIGINT.
+    Spawn the CLI worker with examples.consumer:main or a Quick Start tab and
+    ensure it shuts down cleanly when sent SIGINT.
 
     Accepts exit codes 0 (graceful) or 130 (default SIGINT termination) to avoid
     flakiness across environments while still asserting proper signal handling.
@@ -32,6 +46,11 @@ def test_cli_run_handles_sigint_gracefully(dsn: str) -> None:
     env.update(env_from_dsn(dsn))
     # Unbuffered so logs appear promptly (mirrors CI step)
     env["PYTHONUNBUFFERED"] = "1"
+    factory = "examples.consumer:main"
+    if tab is not None:
+        (tmp_path / "myapp.py").write_text(quickstart_block(tab), encoding="utf-8")
+        env["PYTHONPATH"] = str(tmp_path)
+        factory = "myapp:main"
 
     # Use -m to invoke the cli module; avoids relying on console script path.
     cmd = [
@@ -39,7 +58,7 @@ def test_cli_run_handles_sigint_gracefully(dsn: str) -> None:
         "-m",
         "pgqueuer.adapters.cli.cli",
         "run",
-        "examples.consumer:main",
+        factory,
         "--dequeue-timeout",
         "1",
         "--batch-size",
@@ -80,6 +99,22 @@ def test_cli_run_handles_sigint_gracefully(dsn: str) -> None:
         # Double safeguard in case of early exceptions
         if proc.poll() is None:
             proc.kill()
+
+
+@pytest.mark.parametrize(
+    ("tab", "call", "jobs"),
+    [("Async", "import asyncio; asyncio.run(enqueue_jobs())", 10), ("Sync", "", 1)],
+)
+def test_quickstart_producer_enqueues_jobs(dsn: str, tab: str, call: str, jobs: int) -> None:
+    """A Quick Start producer tab, run as a script, puts its jobs in the queue."""
+    subprocess.run(
+        [sys.executable, "-c", f"{quickstart_block(tab)}\n{call}"],
+        env=os.environ | env_from_dsn(dsn),
+        check=True,
+    )
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        count = connection.execute(f"SELECT count(*) FROM {DBSettings().queue_table}".encode())
+        assert count.fetchone() == (jobs,)
 
 
 def test_cli_install_upgrade_uninstall_cycle(dsn: str) -> None:
