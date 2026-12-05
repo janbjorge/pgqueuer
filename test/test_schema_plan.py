@@ -370,8 +370,10 @@ def test_a_legacy_status_type_is_cast_through_text() -> None:
     )
 
     assert plan(live, schema, settings).statements == (
-        f"ALTER TABLE {settings.statistics_table} ALTER COLUMN status "
-        f"TYPE {settings.queue_status_type} USING status::TEXT::{settings.queue_status_type};",
+        (
+            f"ALTER TABLE {settings.statistics_table} ALTER COLUMN status "
+            f"TYPE {settings.queue_status_type} USING status::TEXT::{settings.queue_status_type};"
+        ),
     )
 
 
@@ -481,8 +483,10 @@ def test_a_redefined_index_is_built_before_the_old_one_is_dropped() -> None:
 
     assert plan(redefined(schema, name), schema, settings).statements == (
         f"DROP INDEX IF EXISTS {replacement};",
-        f"CREATE INDEX {replacement} ON {settings.queue_table_log} USING btree ((1)) "
-        "WHERE (NOT aggregated);",
+        (
+            f"CREATE INDEX {replacement} ON {settings.queue_table_log} USING btree ((1)) "
+            "WHERE (NOT aggregated);"
+        ),
         f"DROP INDEX IF EXISTS {name};",
         f"ALTER INDEX {replacement} RENAME TO {name};",
     )
@@ -545,8 +549,10 @@ def test_a_missing_statistics_index_on_an_existing_table_folds_first() -> None:
 
     assert plan(without_index(schema, name), schema, settings).statements == (
         collapse_statistics(settings),
-        f"CREATE UNIQUE INDEX {name} ON {settings.statistics_table} "
-        f"USING btree ({unique_count_key()});",
+        (
+            f"CREATE UNIQUE INDEX {name} ON {settings.statistics_table} "
+            f"USING btree ({unique_count_key()});"
+        ),
     )
 
 

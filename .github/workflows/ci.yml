@@ -13,7 +13,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 env:
-  UV_VERSION: "0.13.1"
+  UV_VERSION: "0.13.13"
 jobs:
   run-benchmark:
     strategy:
@@ -47,9 +47,9 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5 --tmpfs /var/lib/postgresql/data:rw
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
       - name: Set up Python
@@ -119,9 +119,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
       - name: Set Branch or Tag Name
@@ -181,9 +181,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
       - name: Prefetch docker image and set up Python
@@ -214,9 +214,9 @@ jobs:
       PGPASSWORD: root
       PGDATABASE: pgq
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
       - name: Set up Python
@@ -250,9 +250,9 @@ jobs:
     name: Lint, Typecheck & Architecture
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
       - name: Set up Python
@@ -276,7 +276,7 @@ jobs:
         run: uv run pytest test/test_docs_agent_guide.py
       - name: Validate PR Title (Conventional Commits)
         if: ${{ always() && github.event_name == 'pull_request' }}
-        uses: amannn/action-semantic-pull-request@v5
+        uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

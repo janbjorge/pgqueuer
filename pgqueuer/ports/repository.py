@@ -99,9 +99,9 @@ class QueueRepositoryPort(Protocol):
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: bytes | list[bytes | None] | None,
         priority: int | list[int] = 0,
-        execute_after: timedelta | None | list[timedelta | None] = None,
+        execute_after: timedelta | list[timedelta | None] | None = None,
         dedupe_key: str | list[str | None] | None = None,
         headers: dict[str, str] | list[dict[str, str] | None] | None = None,
         *,

@@ -90,7 +90,7 @@ def mocked_job(
     status: JOB_STATUS = "queued",
     entrypoint: str = "test",
     payload: bytes | None = None,
-    queue_manager_id: None | uuid.UUID = None,
+    queue_manager_id: uuid.UUID | None = None,
     headers: dict[str, object] | None = None,
 ) -> Job:
     now = datetime.now(UTC)
