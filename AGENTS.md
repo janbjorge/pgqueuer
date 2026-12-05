@@ -148,7 +148,7 @@ Files like `pgqueuer/qm.py`, `pgqueuer/queries.py`, `pgqueuer/models.py`, etc. a
 
 ### Deprecation Pattern
 
-To deprecate a dataclass field, make its default the only member of an `Enum` class: `class Unset(Enum): TOKEN = auto()`. In `__post_init__`, call `warnings.warn(..., DeprecationWarning, stacklevel=2)` if the value `is not Unset.TOKEN`. Mypy narrows on that check. A module-level `object()` sentinel is a global, so do not use one.
+To deprecate a dataclass field, make its default the only member of an `Enum` class: `class Unset(Enum): TOKEN = auto()`. In `__post_init__`, call `warnings.warn(..., DeprecationWarning, stacklevel=2)` if the value `is not Unset.TOKEN`. Mypy narrows on that check. When `None` has no other meaning for the field, use `None` as the default instead and check `is not None`. A module-level `object()` sentinel is a global, so do not use one.
 
 ### Dependency Injection
 
