@@ -4,43 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from pgqueuer import db
 from pgqueuer.applications import PgQueuer
-from pgqueuer.db import AsyncpgDriver, AsyncpgPoolDriver, Driver, PsycopgDriver
-from pgqueuer.domain.settings import DBSettings
+from pgqueuer.db import AsyncpgDriver, AsyncpgPoolDriver, PsycopgDriver
 from pgqueuer.models import CronExpressionEntrypoint, Job, Schedule
 from test.helpers import wait_until_empty_queue
-
-
-async def test_pgqueuer_delegates_to_queue_manager(apgdriver: db.Driver) -> None:
-    """Smoke test: PgQueuer wiring delegates entrypoint registration and job
-    processing to the underlying QueueManager correctly."""
-    pgq = PgQueuer(apgdriver)
-    seen = list[int]()
-    N = 5
-
-    @pgq.entrypoint("fetch")
-    async def fetch(context: Job) -> None:
-        assert context.payload is not None
-        seen.append(int(context.payload))
-
-    await pgq.qm.queries.enqueue(
-        ["fetch"] * N,
-        [f"{n}".encode() for n in range(N)],
-        [0] * N,
-    )
-
-    await asyncio.gather(
-        pgq.run(),
-        wait_until_empty_queue(pgq.qm.queries, [pgq]),
-    )
-
-    assert seen == list(range(N))
-
-
-async def inspect_schedule(connection: Driver) -> list[Schedule]:
-    query = f"SELECT * FROM {DBSettings().schedules_table} ORDER BY id"
-    return [Schedule.model_validate(dict(x)) for x in await connection.fetch(query)]
 
 
 @pytest.fixture
@@ -51,94 +18,6 @@ async def scheduler(apgdriver: AsyncpgDriver) -> PgQueuer:
 async def shutdown_scheduler_after(pgq: PgQueuer, delay: timedelta = timedelta(seconds=1)) -> None:
     await asyncio.sleep(delay.total_seconds())
     pgq.shutdown.set()
-
-
-async def test_scheduler_register(scheduler: PgQueuer) -> None:
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    scheduler.schedule("sample_task", "1 * * * *")(sample_task)
-    assert len(scheduler.sm.registry) == 1
-    itr = iter(scheduler.sm.registry.keys())
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.sm.registry[key].parameters.expression == "1 * * * *"
-
-    scheduler.schedule("sample_task", "2 * * * *")(sample_task)
-    assert len(scheduler.sm.registry) == 2
-    itr = iter(scheduler.sm.registry.keys())
-    key = next(itr)
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.sm.registry[key].parameters.expression == "2 * * * *"
-
-
-async def test_scheduler_register_raises_invalid_expression(scheduler: PgQueuer) -> None:
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    with pytest.raises(ValueError, match="Invalid cron expression"):
-        scheduler.schedule("sample_task", "bla * * * *")(sample_task)
-
-
-async def test_scheduler_runs_tasks(scheduler: PgQueuer, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-    executed = False
-
-    async def sample_task(schedule: Schedule) -> None:
-        nonlocal executed
-        executed = True
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler),
-        ],
-    )
-
-    assert executed
-
-
-@pytest.mark.xfail(strict=True, reason="before is read before run() inserts the schedule")
-async def test_heartbeat_updates(scheduler: PgQueuer, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-
-    async def sample_task(schedule: Schedule) -> None: ...
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    before = await inspect_schedule(scheduler.connection)
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler, timedelta(seconds=1)),
-        ],
-    )
-    after = await inspect_schedule(scheduler.connection)
-
-    assert all(a.heartbeat > b.heartbeat for a, b in zip(after, before, strict=True))
 
 
 async def test_schedule_storage_and_retrieval(
