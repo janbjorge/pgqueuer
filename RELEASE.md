@@ -12,7 +12,13 @@
 
 ---
 
-## v2.3.1
+## v2.4.0
+
+### Deprecated
+
+- The `driver` argument of `CompletionWatcher`. It now emits a
+  `DeprecationWarning`. Pass only `queries=`. It will be removed in the next
+  major release.
 
 ### Fixed
 

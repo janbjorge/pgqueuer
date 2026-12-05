@@ -28,7 +28,7 @@ async def test_completion_successful(apgdriver: db.Driver) -> None:
     jids = await qm.queries.enqueue(["fetch"] * N, [None] * N, [0] * N)
 
     await qm.run(mode=QueueExecutionMode.drain)
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as grp:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
 
     assert len(waiters) == N
@@ -45,7 +45,7 @@ async def test_completion_already_successful(apgdriver: db.Driver) -> None:
     jids = await qm.queries.enqueue(["fetch"] * N, [None] * N, [0] * N)
 
     await qm.run(mode=QueueExecutionMode.drain)
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as grp:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
 
     assert len(waiters) == N
@@ -63,7 +63,7 @@ async def test_completion_exception(apgdriver: db.Driver) -> None:
     jids = await qm.queries.enqueue(["fetch"] * N, [None] * N, [0] * N)
 
     await qm.run(mode=QueueExecutionMode.drain)
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as grp:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
 
     assert len(waiters) == N
@@ -77,7 +77,7 @@ async def test_for_completion_canceled(apgdriver: db.Driver) -> None:
     jids = await qm.queries.enqueue(["fetch"] * N, [None] * N, [0] * N)
     await qm.queries.mark_job_as_cancelled(jids)
 
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as grp:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
 
     assert len(waiters) == N
@@ -98,7 +98,7 @@ async def test_completion_deleted(apgdriver: db.Driver) -> None:
     entries = [(FakeJob(jid), "deleted", None) for jid in jids]
     await qm.queries.log_jobs(entries)  # type: ignore[arg-type]
 
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as grp:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
 
     assert len(waiters) == N
@@ -126,7 +126,6 @@ async def test_completion_inmemory_log_jobs_notifies(
     )
 
     async with CompletionWatcher(
-        driver,
         queries=queries,
         refresh_interval=timedelta(minutes=10),
     ) as watcher:
@@ -148,7 +147,7 @@ async def test_completion_refresh_interval_none_disables_poll(
     await queries.mark_job_as_cancelled([jid])
 
     with caplog.at_level(logging.ERROR):
-        async with CompletionWatcher(driver, queries=queries, refresh_interval=None) as watcher:
+        async with CompletionWatcher(queries=queries, refresh_interval=None) as watcher:
             assert await watcher.wait_for(jid) == "canceled"
 
     assert "Unhandled exception" not in caplog.text
@@ -162,7 +161,6 @@ async def test_completion_refresh_interval_polls_for_lost_notify(
     (jid,) = await queries.enqueue(["fetch"], [None], [0])
 
     async with CompletionWatcher(
-        driver,
         queries=queries,
         refresh_interval=timedelta(milliseconds=50),
     ) as watcher:
@@ -180,7 +178,7 @@ async def test_completion_exit_with_cancelled_waiter(
     done_id, pending_id = await queries.enqueue(["fetch", "fetch"], [None, None], [0, 0])
     await queries.mark_job_as_cancelled([done_id])
 
-    async with CompletionWatcher(driver, queries=queries) as watcher:
+    async with CompletionWatcher(queries=queries) as watcher:
         waiters = [watcher.wait_for(done_id), watcher.wait_for(pending_id)]
         done, pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
         for fut in pending:
@@ -198,7 +196,7 @@ async def test_completion_exit_waits_for_uncancelled_waiter(apgdriver: db.Driver
         await asyncio.sleep(0.1)
         await queries.mark_job_as_cancelled([waited_id])
 
-    async with CompletionWatcher(apgdriver, queries=queries) as watcher:
+    async with CompletionWatcher(queries=queries) as watcher:
         watcher.wait_for(cancelled_id).cancel()
         waiter = watcher.wait_for(waited_id)
         canceller = asyncio.create_task(cancel_later())
@@ -220,7 +218,6 @@ async def test_completion_exit_polls_for_lost_notify(
 
     async def watch() -> asyncio.Future[JOB_STATUS]:
         async with CompletionWatcher(
-            driver,
             queries=queries,
             refresh_interval=timedelta(milliseconds=50),
         ) as watcher:
@@ -244,7 +241,7 @@ async def test_completion_exit_on_error_cancels_waiters(
 
     async def watch() -> asyncio.Future[JOB_STATUS]:
         with pytest.raises(error):  # noqa: PT012 - the error must escape the watcher block
-            async with CompletionWatcher(driver, queries=queries) as watcher:
+            async with CompletionWatcher(queries=queries) as watcher:
                 waiter = watcher.wait_for(jid)
                 raise error
         return waiter
@@ -275,7 +272,6 @@ async def test_debounce_runs_one_query_at_a_time(
     monkeypatch.setattr(queries, "job_status", slow_job_status)
 
     async with CompletionWatcher(
-        driver,
         queries=queries,
         refresh_interval=None,
         debounce=timedelta(milliseconds=10),
@@ -304,7 +300,6 @@ async def test_debounce_refreshes_after_notify_during_query(
     monkeypatch.setattr(queries, "job_status", stale_job_status)
 
     async with CompletionWatcher(
-        driver,
         queries=queries,
         refresh_interval=None,
         debounce=timedelta(milliseconds=10),
@@ -323,7 +318,7 @@ async def test_completion_exit_removes_listener(
 ) -> None:
     """A closed watcher stops reacting to NOTIFYs (#886)."""
     for _ in range(3):
-        async with CompletionWatcher(driver, queries=queries, refresh_interval=None):
+        async with CompletionWatcher(queries=queries, refresh_interval=None):
             pass
 
     calls = 0
@@ -354,9 +349,9 @@ async def test_completion_exit_keeps_other_watchers_listening(
         heartbeat_timeout=timedelta(minutes=10),
     )
 
-    async with CompletionWatcher(driver, queries=queries, refresh_interval=None) as open_watcher:
+    async with CompletionWatcher(queries=queries, refresh_interval=None) as open_watcher:
         waiter = open_watcher.wait_for(job.id)
-        async with CompletionWatcher(driver, queries=queries, refresh_interval=None):
+        async with CompletionWatcher(queries=queries, refresh_interval=None):
             pass
         await asyncio.sleep(0.1)
         await queries.log_jobs([(job, "successful", None)])
@@ -365,7 +360,15 @@ async def test_completion_exit_keeps_other_watchers_listening(
 
 @pytest.mark.parametrize("status", ("canceled", "deleted", "exception", "successful"))
 async def test_completion_is_terminal(apgdriver: db.Driver, status: JOB_STATUS) -> None:
-    assert CompletionWatcher(apgdriver, queries=Queries(apgdriver))._is_terminal(status)
+    assert CompletionWatcher(queries=Queries(apgdriver))._is_terminal(status)
+
+
+def test_completion_driver_argument_is_deprecated(
+    driver: InMemoryDriver, queries: InMemoryQueries
+) -> None:
+    with pytest.warns(DeprecationWarning, match="driver argument of CompletionWatcher") as rec:
+        CompletionWatcher(driver, queries=queries)
+    assert rec[0].filename == __file__
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -382,7 +385,6 @@ async def test_debounce_coalesces_burst(
     window and assert that the expensive `_on_change` body executes only once.
     """
     watcher = CompletionWatcher(
-        apgdriver,
         queries=Queries(apgdriver),
         debounce=timedelta(milliseconds=20),
     )
@@ -415,7 +417,6 @@ async def test_debounce_allows_separate_windows(
     multiple `_on_change` executions.
     """
     watcher = CompletionWatcher(
-        apgdriver,
         queries=Queries(apgdriver),
         debounce=timedelta(milliseconds=20),
     )

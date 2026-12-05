@@ -157,7 +157,7 @@ async def wait_for_job() -> None:
 
     queries = Queries(driver)
     job_ids = await queries.enqueue("add", b'{"x": 2, "y": 3}')
-    async with CompletionWatcher(driver, queries=queries) as watcher:
+    async with CompletionWatcher(queries=queries) as watcher:
         status = await watcher.wait_for(job_ids[0])
         print(status)
 ```
