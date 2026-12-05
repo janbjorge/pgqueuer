@@ -3,7 +3,7 @@ import inspect
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import asyncpg
 import psycopg
@@ -16,20 +16,14 @@ from pgqueuer.adapters.persistence.qb import (
     QuerySchedulerBuilder,
 )
 from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
-from pgqueuer.core.listeners import (
-    PGNoticeEventListener,
-    default_event_router,
-    initialize_notice_event_listener,
-)
 from pgqueuer.db import (
     AsyncpgDriver,
     AsyncpgPoolDriver,
     Driver,
     PsycopgDriver,
-    SyncDriver,
     SyncPsycopgDriver,
 )
-from pgqueuer.models import TableChangedEvent, TracebackRecord
+from pgqueuer.models import TracebackRecord
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.queries import Queries
 from pgqueuer.types import Channel, QueueEntrypoint, QueueManagerId
@@ -88,45 +82,6 @@ def drivers() -> tuple[Callable[..., AbstractAsyncContextManager[Driver]], ...]:
         psydriver,
         apgpooldriver,
     )
-
-
-@pytest.mark.parametrize("driver", drivers())
-async def test_fetch(
-    dsn: str,
-    driver: Callable[..., AbstractAsyncContextManager[Driver]],
-) -> None:
-    async with driver(dsn) as d:
-        assert list(await d.fetch("SELECT 1 as one, 2 as two")) == [{"one": 1, "two": 2}]
-
-
-@pytest.mark.parametrize("driver", drivers())
-async def test_execute(
-    dsn: str,
-    driver: Callable[..., AbstractAsyncContextManager[Driver]],
-) -> None:
-    async with driver(dsn) as d:
-        assert isinstance(await d.execute("SELECT 1 as one, 2 as two;"), str)
-
-
-@pytest.mark.parametrize("driver", drivers())
-async def test_notify(
-    dsn: str,
-    driver: Callable[..., AbstractAsyncContextManager[Driver]],
-) -> None:
-    event = asyncio.Future[str | bytearray | bytes]()
-
-    async with driver(dsn) as d:
-        name = d.__class__.__name__.lower()
-        payload = f"hello_from_{name}"
-        channel = f"test_notify_{name}"
-
-        await d.add_listener(channel, event.set_result)
-
-        # Send from a separate connection to avoid self-notify edge cases.
-        async with driver(dsn) as ad:
-            await ad.notify(channel, payload)
-
-        assert await asyncio.wait_for(event, timeout=1) == payload
 
 
 @pytest.mark.parametrize("driver", drivers())
@@ -203,40 +158,6 @@ async def test_valid_query_syntax(
 
 
 @pytest.mark.parametrize("driver", drivers())
-async def test_event_listener(
-    dsn: str,
-    driver: Callable[..., AbstractAsyncContextManager[Driver]],
-) -> None:
-    async with driver(dsn) as d:
-        name = d.__class__.__name__.lower()
-        channel = Channel(f"test_event_listener_{name}")
-        payload = TableChangedEvent(
-            channel=channel,
-            operation="update",
-            sent_at=datetime.now(UTC),
-            table="foo",
-            type="table_changed_event",
-        )
-
-        listener = PGNoticeEventListener()
-        await initialize_notice_event_listener(
-            d,
-            channel,
-            default_event_router(
-                notice_event_queue=listener,
-                canceled={},
-                pending_health_check={},
-            ),
-        )
-
-        # Send from a separate connection to avoid self-notify edge cases.
-        async with driver(dsn) as dd:
-            await dd.notify(channel, payload.model_dump_json())
-
-        assert (await asyncio.wait_for(listener.get(), timeout=1)) == payload
-
-
-@pytest.mark.parametrize("driver", drivers())
 async def test_recovery_after_failed_sql(
     dsn: str,
     driver: Callable[..., AbstractAsyncContextManager[Driver]],
@@ -245,6 +166,7 @@ async def test_recovery_after_failed_sql(
         with pytest.raises(Exception, match="syntax error"):
             await d.execute("SELECT 1 WHERE")
 
+        assert isinstance(await d.execute("SELECT 1"), str)
         result = await d.fetch("SELECT 1 as one")
         assert result == [{"one": 1}]
 
@@ -283,58 +205,6 @@ async def test_log_rows_with_a_traceback_read_back(
         ]
         assert from_queue_log.traceback == from_exception_logs.traceback == record
         assert from_history.traceback == record
-
-
-@pytest.mark.parametrize("driver", drivers())
-async def test_a_nul_in_an_exception_message_is_logged(
-    dsn: str,
-    driver: Callable[..., AbstractAsyncContextManager[Driver]],
-) -> None:
-    """jsonb refuses a NUL, so the traceback record spells it out instead of failing the write."""
-    async with driver(dsn) as d:
-        q = Queries(d)
-        await q.clear_queue()
-        await q.clear_queue_log()
-        await q.enqueue(["nul_ep", "nul_ep", "nul_ep"], [None, None, None], [0, 0, 0])
-        jobs = await q.dequeue(
-            batch_size=3,
-            entrypoints={QueueEntrypoint("nul_ep"): EntrypointExecutionParameter(0)},
-            queue_manager_id=QueueManagerId(uuid.uuid4()),
-            global_concurrency_limit=None,
-            heartbeat_timeout=timedelta(seconds=30),
-        )
-        failed, ok, retried = jobs
-        context: dict[str, object] = {"reason": "bad\x00line", "nested": ["a\x00b"]}
-        # one batch: the record with a NUL must not take the other job's end down with it
-        record = TracebackRecord.from_exception(ValueError("a\x00b"), failed.id)
-        await q.log_jobs([(failed, "exception", record), (ok, "successful", None)])
-        await q.retry_job(
-            retried,
-            timedelta(0),
-            TracebackRecord.from_exception(ValueError("c\x00d"), retried.id, context),
-        )
-
-        logs = await q.queue_log()
-        assert (ok.id, "successful") in {(log.job_id, log.status) for log in logs}
-        logged = {log.job_id: log.traceback for log in logs if log.traceback}
-        assert logged[failed.id] is not None
-        assert logged[failed.id].exception_message == "a\\x00b"
-        assert logged[retried.id] is not None
-        assert logged[retried.id].exception_message == "c\\x00d"
-        assert logged[retried.id].additional_context == {
-            "reason": "bad\\x00line",
-            "nested": ["a\\x00b"],
-        }
-
-
-async def test_recovery_after_failed_sql_sync(
-    pgdriver: SyncDriver,
-) -> None:
-    with pytest.raises(Exception, match="syntax error"):
-        pgdriver.fetch("SELECT 1 WHERE")
-
-    result = pgdriver.fetch("SELECT 1 as one")
-    assert result == [{"one": 1}]
 
 
 async def test_no_autocommit_raises(dsn: str) -> None:

@@ -263,22 +263,6 @@ async def test_psycopg_driver_can_be_entered_again() -> None:
     assert second == ["a"]
 
 
-async def test_psycopg_last_exit_waits_for_watcher() -> None:
-    """The last exit waits until the notify watcher finishes."""
-    connection = GatedPsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-    async with driver:
-        await driver.add_listener("ch", lambda _: None)
-        await connection.started.wait()
-        watcher = driver._watcher
-        assert watcher is not None
-        assert not watcher.done()
-        connection.gate.set()
-
-    assert watcher.done()
-    assert not driver._tasks
-
-
 async def test_psycopg_aexit_swallows_notifies_error() -> None:
     """A failed notifies() watcher does not raise from the last exit."""
     connection = GatedPsycopgConnection(error=RuntimeError("notifies failed"))

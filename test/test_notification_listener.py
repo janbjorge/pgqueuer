@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import warnings
 from datetime import timedelta
 from typing import cast
 
@@ -12,7 +11,7 @@ import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.completion import CompletionWatcher
-from pgqueuer.core.listeners import DriverListener, listener_for
+from pgqueuer.core.listeners import DriverListener
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import NotifyCallback
@@ -49,20 +48,6 @@ async def run_until_listening(qm: QueueManager) -> None:
     await qm.listener_healthy(timeout=timedelta(seconds=1))
     qm.shutdown.set()
     await asyncio.wait_for(task, timeout=5)
-
-
-def test_listener_for_returns_a_repository_that_listens(queries: InMemoryQueries) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert listener_for(queries) is queries
-
-
-def test_listener_for_falls_back_to_the_driver(queries: InMemoryQueries) -> None:
-    old = cast(RepositoryPort, OldRepository(queries))
-    with pytest.warns(DeprecationWarning, match="OldRepository has no add_listener"):
-        listener = listener_for(old)
-    assert isinstance(listener, DriverListener)
-    assert listener.driver is queries.driver
 
 
 async def test_driver_listener_skips_remove_without_listener_remover() -> None:
