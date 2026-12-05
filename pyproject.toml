@@ -122,6 +122,10 @@ dev = [
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.format]
+# Doc snippets are laid out by hand: compact summaries and deliberate "Bad" examples.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["ALL"]
 # Lets BLE001 accept catch-alls that log the traceback through our logger.
@@ -139,6 +143,8 @@ ignore = [
     "ARG002",  # unused args in Protocol/port implementations
     "S608",  # SQL built from validated identifiers (qb.py); values are bind params
     "TC006",  # quoted cast types only help with TYPE_CHECKING imports; TC001-TC003 are ignored
+    "CPY001",  # no per-file copyright headers; the licence lives in LICENSE
+    "PLR0917",  # positional parameters are public API, as with PLR0913
 ]
 
 [tool.ruff.lint.pydocstyle]

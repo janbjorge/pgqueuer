@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import (
@@ -70,7 +71,7 @@ def test_load_factory_sys_path_modified(monkeypatch: pytest.MonkeyPatch) -> None
         raise ImportError(f"No module named '{module_name}'")
 
     monkeypatch.setattr("importlib.import_module", mock_import_module)
-    monkeypatch.setattr("os.getcwd", lambda: "/fake/dir")
+    monkeypatch.setattr(os, "getcwd", lambda: "/fake/dir")
 
     original_sys_path: list[str] = list(sys.path)
     try:

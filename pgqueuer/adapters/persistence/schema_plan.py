@@ -122,8 +122,10 @@ def plan_column_type(
     if change is ColumnChange.into_status_enum:
         status = settings.qualified.queue_status_type
         return [
-            f"ALTER TABLE {qualified} ALTER COLUMN {declared.name} "
-            f"TYPE {status} USING {declared.name}::TEXT::{status};"
+            (
+                f"ALTER TABLE {qualified} ALTER COLUMN {declared.name} "
+                f"TYPE {status} USING {declared.name}::TEXT::{status};"
+            )
         ]
     if change is ColumnChange.unsupported:
         raise drift
@@ -253,9 +255,11 @@ def rewrite_note(installed: Table, declared: Table, settings: DBSettings) -> lis
     if not columns:
         return []
     return [
-        f"Upgrading {declared.name} rewrites it ({', '.join(columns)}). Postgres holds "
-        f"ACCESS EXCLUSIVE for the whole rewrite, blocking enqueues, dequeues and reads, "
-        f"for a time that scales with row count. Prefer a maintenance window."
+        (
+            f"Upgrading {declared.name} rewrites it ({', '.join(columns)}). Postgres holds "
+            f"ACCESS EXCLUSIVE for the whole rewrite, blocking enqueues, dequeues and reads, "
+            f"for a time that scales with row count. Prefer a maintenance window."
+        )
     ]
 
 

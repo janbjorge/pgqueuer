@@ -54,7 +54,7 @@ def queries(driver: InMemoryDriver) -> InMemoryQueries:
     return InMemoryQueries(driver=driver)
 
 
-class PgQueuerPostgresContainer(DockerContainer):  # type: ignore[misc]
+class PgQueuerPostgresContainer(DockerContainer):
     """Postgres container with modern wait strategy support
     (libpq env defaults: PGUSER, PGPASSWORD, PGDATABASE, PGPORT)."""
 
@@ -173,14 +173,12 @@ async def postgres_container() -> AsyncGenerator[str, None]:
     ] + (["-c", "vacuum_buffer_usage_limit=8MB"] if int(postgres_version) >= 16 else [])
 
     container = (
-        PgQueuerPostgresContainer(
-            f"postgres:{postgres_version}",
-            driver=None,
-            tmpfs={"/var/lib/pg/data": "rw,size=1g"},
-        )
+        PgQueuerPostgresContainer(f"postgres:{postgres_version}", driver=None)
         .with_command(commands)
         .with_envs(PGDATA="/var/lib/pg/data")
     )
+    # Values are docker mount options; with_tmpfs_mount() passes its size through as one.
+    container.tmpfs["/var/lib/pg/data"] = "rw,size=1g"
 
     with container as running:
         yield running.get_connection_url()
