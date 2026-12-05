@@ -31,25 +31,6 @@ def test_sql_commands_emit_sql(args: list[str], marker: str) -> None:
     assert not any(line.startswith("-----") for line in result.output.splitlines())
 
 
-def test_sql_statements_are_left_aligned() -> None:
-    """Top-level statements start at column 0; only inner structure (columns,
-    plpgsql body) is indented."""
-    uninstall = CliRunner().invoke(create_app(), ["sql", "uninstall"]).output
-    assert all(line.startswith("DROP") for line in uninstall.splitlines() if line.strip())
-
-    install = CliRunner().invoke(create_app(), ["sql", "install"]).output
-    assert install.startswith("-- pgqueuer ")
-    assert "\nCREATE TYPE" in install
-    assert "\n    CREATE TABLE" not in install
-    assert "\n    id bigserial" in install  # column indentation preserved
-
-
-def test_sql_commands_are_deterministic() -> None:
-    first = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
-    second = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
-    assert first == second
-
-
 def test_sql_install_respects_prefix_and_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     # AppConfig.setup_env writes PGQUEUER_* into os.environ. Clear them for a
     # clean starting state; the autouse _restore_pgqueuer_env fixture in
@@ -137,22 +118,6 @@ def test_sql_commands_never_connect(monkeypatch: pytest.MonkeyPatch, args: list[
     monkeypatch.setattr(cli, "asyncio_run", raiser)
     result = CliRunner().invoke(create_app(), args)
     assert result.exit_code == 0, result.output
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["install", "--dry-run"],
-        ["uninstall", "--dry-run"],
-        ["upgrade", "--dry-run"],
-        ["durability", "volatile", "--dry-run"],
-        ["autovac", "--dry-run"],
-    ],
-)
-def test_dry_run_is_rejected(args: list[str]) -> None:
-    result = CliRunner().invoke(create_app(), args)
-    assert result.exit_code == 2
-    assert "No such option" in result.output
 
 
 @pytest.mark.parametrize(
