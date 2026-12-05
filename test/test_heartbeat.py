@@ -202,3 +202,14 @@ async def test_cadence_keeps_a_live_job_through_one_failed_flush(
     (beat,) = beats
     (flush,) = flushes
     assert beat + 1.2 * 2 * flush <= 0.8 * heartbeat_timeout
+
+
+@pytest.mark.parametrize("heartbeat_timeout", [timedelta(0), timedelta(seconds=-1)])
+async def test_run_rejects_a_heartbeat_timeout_that_is_not_positive(
+    heartbeat_timeout: timedelta,
+) -> None:
+    """A zero timeout makes every running job stale, so another worker runs it again."""
+    qm = QueueManager(InMemoryQueries(InMemoryDriver()))
+
+    with pytest.raises(ValueError, match="heartbeat_timeout"):
+        await asyncio.wait_for(qm.run(heartbeat_timeout=heartbeat_timeout), timeout=5)
