@@ -263,7 +263,7 @@ async def test_completion_watcher_listens_on_the_queries_channel() -> None:
     """#938 repro: a prefixed Queries notifies on its channel, so the watcher must listen there."""
     driver = InMemoryDriver()
     queries = InMemoryQueries(driver, DBSettings(prefix="billing_"))
-    async with CompletionWatcher(driver, queries=queries, refresh_interval=None):
+    async with CompletionWatcher(queries=queries, refresh_interval=None):
         assert driver._listeners["billing_ch_pgqueuer"]
         assert not driver._listeners["ch_pgqueuer"]
 

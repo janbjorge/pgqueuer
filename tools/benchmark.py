@@ -7,7 +7,7 @@ import sys
 from contextlib import suppress
 from dataclasses import dataclass, field as dataclass_field
 from datetime import UTC, datetime, timedelta
-from enum import Enum
+from enum import StrEnum
 from itertools import count
 from pathlib import Path
 from typing import NoReturn, Protocol
@@ -39,14 +39,14 @@ def job_progress_bar(total: int | None = None) -> tqdm[NoReturn]:
     return tqdm(total=total, ascii=True, unit=" job", unit_scale=True, file=sys.stdout)
 
 
-class DriverEnum(str, Enum):
+class DriverEnum(StrEnum):
     apg = "apg"
     apgpool = "apgpool"
     psy = "psy"
     mem = "mem"
 
 
-class StrategyEnum(str, Enum):
+class StrategyEnum(StrEnum):
     """Available benchmarking strategies."""
 
     throughput = "throughput"
@@ -432,7 +432,7 @@ class BenchmarkRunner:
         result = await self.strategy.run()
         await self.strategy.teardown()
         if self.output_json:
-            Path(self.output_json).write_text(result.model_dump_json())
+            await asyncio.to_thread(self.output_json.write_text, result.model_dump_json())
         result.pretty_print()
 
 

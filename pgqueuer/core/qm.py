@@ -612,7 +612,7 @@ class QueueManager:
         jbuff: buffers.JobStatusLogBuffer,
     ) -> None:
         """Log *exc* and record *job* as failed, honouring the entrypoint's on_failure."""
-        logconfig.logger.exception(
+        logconfig.logger.error(
             "Exception while processing entrypoint/job-id: %s/%s",
             job.entrypoint,
             job.id,

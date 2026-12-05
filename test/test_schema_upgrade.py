@@ -130,9 +130,11 @@ async def test_two_installations_do_not_block_each_other(apgdriver: AsyncpgDrive
         pytest.param(
             False,
             (
-                "CREATE TRIGGER tg_pgqueuer_changed\n"
-                "AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON pgqueuer\n"
-                "EXECUTE FUNCTION fn_pgqueuer_changed();",
+                (
+                    "CREATE TRIGGER tg_pgqueuer_changed\n"
+                    "AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON pgqueuer\n"
+                    "EXECUTE FUNCTION fn_pgqueuer_changed();"
+                ),
             ),
             id="ours-missing",
         ),

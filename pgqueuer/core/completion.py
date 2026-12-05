@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -26,14 +27,14 @@ class CompletionWatcher:
 
     Usage example::
 
-        async with CompletionWatcher(driver,
+        async with CompletionWatcher(queries=queries,
                                      refresh_interval=timedelta(seconds=2),
                                      debounce=timedelta(milliseconds=100)) as w:
             status = await w.wait_for(job_id)
             print("final status ->", status)
     """
 
-    driver: Driver
+    driver: Driver | None = None
     queries: RepositoryPort = field(kw_only=True)
     refresh_interval: timedelta | None = field(
         default_factory=lambda: timedelta(seconds=5),
@@ -77,6 +78,13 @@ class CompletionWatcher:
     listener: NotificationListener = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if self.driver is not None:
+            warnings.warn(
+                "The driver argument of CompletionWatcher is deprecated. Pass only queries=. "
+                "The next major release removes it.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         self.listener = listeners.listener_for(self.queries, self.driver)
 
     async def __aenter__(self) -> Self:

@@ -20,6 +20,12 @@
   protocol. The core reads the channel from the repository. A repository
   without `channel` still works: the core then reads `qbe.settings.channel`.
 
+### Deprecated
+
+- The `driver` argument of `CompletionWatcher`. It now emits a
+  `DeprecationWarning`. Pass only `queries=`. It will be removed in the next
+  major release.
+
 ### Fixed
 
 - `requeue_jobs` on `Queries` and `InMemoryQueries` raises `DuplicateJobError`

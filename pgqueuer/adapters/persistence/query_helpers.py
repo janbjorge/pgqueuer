@@ -33,7 +33,7 @@ def normalize_enqueue_params(
     entrypoint: str | list[str],
     payload: EnqueuePayload | list[bytes | None],
     priority: int | list[int],
-    execute_after: timedelta | None | list[timedelta | None] = None,
+    execute_after: timedelta | list[timedelta | None] | None = None,
     dedupe_key: str | list[str | None] | None = None,
     headers: dict[str, str] | list[dict[str, str] | None] | None = None,
 ) -> NormedEnqueueParam:
