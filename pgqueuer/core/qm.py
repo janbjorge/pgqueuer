@@ -35,7 +35,7 @@ class QueueManager:
     """
 
     queries: RepositoryPort
-    # Empty: listen on ``queries.qbe.settings.channel``, where the queries notify.
+    # Empty: listen on the channel of ``queries``, where the queries notify.
     channel: types.Channel = types.Channel("")
 
     shutdown: asyncio.Event = dataclasses.field(
@@ -99,7 +99,7 @@ class QueueManager:
     )
 
     def __post_init__(self) -> None:
-        self.channel = self.channel or types.Channel(self.queries.qbe.settings.channel)
+        self.channel = self.channel or listeners.channel_of(self.queries)
 
     async def listener_healthy(
         self,

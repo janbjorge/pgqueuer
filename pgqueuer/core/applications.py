@@ -10,7 +10,7 @@ from pgqueuer.adapters.drivers.asyncpg import AsyncpgDriver, AsyncpgPoolDriver
 from pgqueuer.adapters.drivers.psycopg import PsycopgDriver
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
-from pgqueuer.core import logconfig
+from pgqueuer.core import listeners, logconfig
 from pgqueuer.core.buffers import JobLogEntry
 from pgqueuer.core.executors import (
     AbstractEntrypointExecutor,
@@ -47,7 +47,7 @@ class PgQueuer:
     """
 
     connection: Driver
-    # Empty: use ``queries.qbe.settings.channel``, where the queries notify.
+    # Empty: use the channel of ``queries``, where the queries notify.
     channel: Channel = Channel("")
     # Shared resources mapping passed to QueueManager and propagated into each job Context.
     resources: MutableMapping[str, object] = dataclasses.field(
@@ -84,7 +84,7 @@ class PgQueuer:
         )
         if self.tracer is not None and not queries_carry_tracer:
             raise ValueError("Give your queries the same tracer as PgQueuer.")
-        self.channel = self.channel or Channel(self.queries.qbe.settings.channel)
+        self.channel = self.channel or listeners.channel_of(self.queries)
         self.qm = QueueManager(
             self.queries,
             self.channel,

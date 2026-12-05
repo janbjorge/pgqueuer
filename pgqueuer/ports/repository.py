@@ -313,6 +313,20 @@ class NotificationListener(Protocol):
         ...
 
 
+@runtime_checkable
+class NotificationChannel(Protocol):
+    """Repository that names the channel its notifications go to.
+
+    Separate from ``NotificationPort`` so existing custom repositories still satisfy it.
+    The next major release moves ``channel`` into ``NotificationPort``.
+    """
+
+    @property
+    def channel(self) -> types.Channel:
+        """The channel that this repository sends its NOTIFY payloads to."""
+        ...
+
+
 class SchemaManagementPort(Protocol):
     """DDL operations for installing, upgrading, and inspecting the schema."""
 

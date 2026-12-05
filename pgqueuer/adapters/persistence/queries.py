@@ -638,6 +638,10 @@ class Queries:
             ).model_dump_json(),
         )
 
+    @property
+    def channel(self) -> types.Channel:
+        return types.Channel(self.settings.channel)
+
     async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
         await self.driver.add_listener(channel, callback)
 

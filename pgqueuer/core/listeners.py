@@ -14,7 +14,7 @@ from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback
-from pgqueuer.ports.repository import NotificationListener
+from pgqueuer.ports.repository import NotificationChannel, NotificationListener
 
 
 class PGNoticeEventListener(asyncio.Queue[models.TableChangedEvent]):
@@ -151,3 +151,21 @@ def listener_for(
         stacklevel=3,
     )
     return DriverListener(driver if driver is not None else repository.driver)
+
+
+def channel_of(repository: RepositoryPort) -> types.Channel:
+    """Return the channel that *repository* notifies on.
+
+    A repository without ``NotificationChannel`` falls back to
+    ``repository.qbe.settings.channel`` and emits a ``DeprecationWarning``.
+    """
+    if isinstance(repository, NotificationChannel):
+        return repository.channel
+    warnings.warn(
+        f"{type(repository).__name__} has no channel, so PgQueuer reads qbe.settings.channel. "
+        "Add a channel property (see pgqueuer.ports.repository.NotificationChannel). "
+        "The next major release removes this fallback.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return types.Channel(repository.qbe.settings.channel)

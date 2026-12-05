@@ -12,7 +12,19 @@
 
 ---
 
-## v2.3.1
+## v2.4.0
+
+### Added
+
+- `Queries.channel`, `InMemoryQueries.channel` and the `NotificationChannel`
+  protocol. The queue manager, `PgQueuer` and `CompletionWatcher` read the
+  channel from the repository instead of `qbe.settings.channel`.
+
+### Deprecated
+
+- A custom repository without `channel`. The core then reads
+  `qbe.settings.channel` and emits a `DeprecationWarning`. Add a `channel`
+  property. The next major release removes this fallback.
 
 ### Fixed
 
