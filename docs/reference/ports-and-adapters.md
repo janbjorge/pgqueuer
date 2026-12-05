@@ -113,6 +113,16 @@ class SchemaManagementPort(Protocol):
     async def has_user_defined_enum(self, key, enum) -> bool: ...
 ```
 
+**SchemaVerifier**: a repository that checks its own schema at startup. A
+repository without `verify_schema` gets a fixed list of checks and a
+`DeprecationWarning`. The next major release requires it:
+
+```python
+@runtime_checkable
+class SchemaVerifier(Protocol):
+    async def verify_schema(self) -> None: ...
+```
+
 The existing `Queries` class satisfies all four ports via structural subtyping. No
 inheritance or registration required.
 

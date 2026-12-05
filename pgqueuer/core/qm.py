@@ -16,6 +16,7 @@ from pgqueuer.core import (
     buffers,
     executors,
     heartbeat,
+    helpers,
     listeners,
     logconfig,
     tm,
@@ -304,6 +305,8 @@ class QueueManager:
         if isinstance(self.queries, SchemaVerifier):
             await self.queries.verify_schema()
             return
+
+        helpers.warn_schema_fallback(self.queries)
 
         for table in (
             self.queries.qbe.settings.queue_table,

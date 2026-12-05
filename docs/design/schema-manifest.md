@@ -11,7 +11,8 @@ verdict are not built yet. Today `QueueManager.verify_structure`,
 declared table, column, index and enum label, the notify function and the
 notify trigger by name, not by shape. A missing non-unique index only slows
 queries, so it is a warning; anything else missing refuses the start. A
-custom repository without `verify_schema` still gets the old fixed list.
+custom repository without `verify_schema` still gets the old fixed list, with a
+`DeprecationWarning`. The next major release removes the list.
 
 ## Flow
 

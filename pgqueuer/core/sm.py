@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import croniter
 
-from pgqueuer.core import executors, logconfig, tm
+from pgqueuer.core import executors, helpers, logconfig, tm
 from pgqueuer.domain import models, types
 from pgqueuer.domain.types import ScheduleId
 from pgqueuer.ports import RepositoryPort
@@ -92,16 +92,18 @@ class SchedulerManager:
         """Poll for due schedules and dispatch them until shutdown."""
         if isinstance(self.queries, SchemaVerifier):
             await self.queries.verify_schema()
-        elif not (await self.queries.has_table(self.queries.qbe.settings.schedules_table)):
-            raise RuntimeError(
-                f"The {self.queries.qbe.settings.schedules_table} table is missing "
-                "please run 'pgq upgrade'"
-            )
-        elif not (await self.queries.has_table(self.queries.qbe.settings.queue_table_log)):
-            raise RuntimeError(
-                f"The {self.queries.qbe.settings.queue_table_log} table is missing "
-                "please run 'pgq upgrade'"
-            )
+        else:
+            helpers.warn_schema_fallback(self.queries)
+            if not (await self.queries.has_table(self.queries.qbe.settings.schedules_table)):
+                raise RuntimeError(
+                    f"The {self.queries.qbe.settings.schedules_table} table is missing "
+                    "please run 'pgq upgrade'"
+                )
+            if not (await self.queries.has_table(self.queries.qbe.settings.queue_table_log)):
+                raise RuntimeError(
+                    f"The {self.queries.qbe.settings.queue_table_log} table is missing "
+                    "please run 'pgq upgrade'"
+                )
 
         if to_clean := {k.entrypoint for k, v in self.registry.items() if v.parameters.clean_old}:
             # Spare expressions still registered, so a due next_run survives restart.

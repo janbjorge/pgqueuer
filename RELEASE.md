@@ -12,7 +12,14 @@
 
 ---
 
-## v2.3.1
+## v2.4.0
+
+### Deprecated
+
+- A custom repository without `verify_schema`. The queue manager and the
+  scheduler then check a fixed list of schema objects and emit a
+  `DeprecationWarning`. Add `verify_schema`. The next major release removes
+  this fallback.
 
 ### Fixed
 

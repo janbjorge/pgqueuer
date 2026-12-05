@@ -340,7 +340,13 @@ class SchemaManagementPort(Protocol):
 
 @runtime_checkable
 class SchemaVerifier(Protocol):
-    """Repository that checks the installed schema against its own declaration."""
+    """Repository that checks the installed schema against its own declaration.
+
+    This is separate from ``SchemaManagementPort``, so existing custom repositories
+    still satisfy it. Without ``verify_schema`` the core checks a fixed list of
+    schema objects and emits a ``DeprecationWarning``. The next major release
+    requires ``verify_schema`` and removes the fixed-list fallback.
+    """
 
     async def verify_schema(self) -> None:
         """Raise RuntimeError naming every missing object a worker cannot run without."""
