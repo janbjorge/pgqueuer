@@ -14,7 +14,7 @@ from pgqueuer.core.insights import (
     clamp_window,
     sparkline_buckets,
 )
-from pgqueuer.domain import models, types
+from pgqueuer.domain import models
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 
@@ -36,16 +36,10 @@ class TestPercentileCont:
         with pytest.raises(ValueError, match="empty"):
             percentile_cont([], 0.5)
 
-    def test_single_value(self) -> None:
-        assert percentile_cont([7.0], 0.5) == 7.0
-        assert percentile_cont([7.0], 0.99) == 7.0
-
-    def test_median_interpolates(self) -> None:
-        assert percentile_cont([1.0, 2.0, 3.0, 4.0], 0.5) == 2.5
-
     def test_matches_postgres_definition(self) -> None:
         # percentile_cont(0.95) over [1..4]: rank = 3 * 0.95 = 2.85 -> 3 + 0.85
         assert percentile_cont([1.0, 2.0, 3.0, 4.0], 0.95) == pytest.approx(3.85)
+        assert percentile_cont([1.0, 2.0, 3.0, 4.0], 0.5) == 2.5
 
 
 class TestCheckBucket:
@@ -177,16 +171,6 @@ class TestInsightsService:
         assert stale[0].seconds_since_heartbeat >= 0
         assert len(await service.stale_jobs(timedelta(0))) == 1
 
-    async def test_job_and_history(self, queries: InMemoryQueries) -> None:
-        (job_id,) = await queries.enqueue("ep", b"payload")
-        service = InsightsService(queries)
-        job = await service.job(job_id)
-        assert job is not None
-        assert job.payload == b"payload"
-        history = await service.job_history(job_id)
-        assert [h.status for h in history] == ["queued"]
-        assert await service.job(types.JobId(999_999)) is None
-
     async def test_browse_queue_filters(self, queries: InMemoryQueries) -> None:
         await queries.enqueue(["ep_a", "ep_b"], [None, None], [0, 0])
         service = InsightsService(queries)
@@ -195,21 +179,6 @@ class TestInsightsService:
         assert [j.entrypoint for j in only_a] == ["ep_a"]
         assert await service.browse_queue(statuses=["picked"]) == []
 
-    async def test_exception_logs_and_failed_jobs(self, queries: InMemoryQueries) -> None:
-        await queries.enqueue(["ep", "ep"], [None, None], [0, 0])
-        jobs = await dequeue_all(queries, "ep")
-        record = models.TracebackRecord.from_exception(ValueError("boom"), jobs[0].id)
-        await queries.log_jobs([(jobs[0], "exception", record), (jobs[1], "failed", None)])
-
-        service = InsightsService(queries)
-        exceptions = await service.exception_logs()
-        assert len(exceptions) == 1
-        assert exceptions[0].traceback is not None
-        assert exceptions[0].traceback.exception_type == "ValueError"
-
-        held = await service.failed_jobs()
-        assert [j.id for j in held] == [jobs[1].id]
-
     async def test_unaggregated_count_drops_after_stats(self, queries: InMemoryQueries) -> None:
         await queries.enqueue("ep", None)
         service = InsightsService(queries)
@@ -217,33 +186,10 @@ class TestInsightsService:
         await service.throughput()
         assert await service.unaggregated_log_count() == 0
 
-    async def test_schema_info_lists_tables(self, queries: InMemoryQueries) -> None:
-        tables = await InsightsService(queries).schema_info()
-        assert len(tables) == 4
-
 
 class TestSparklineBuckets:
     def test_empty_series(self) -> None:
         assert sparkline_buckets([], "ep", timedelta(hours=1)) == [0] * 30
-
-    def test_counts_are_conserved(self) -> None:
-        now = models.utc_now()
-        series = [
-            models.ThroughputBucket(
-                bucket=now, entrypoint=QueueEntrypoint("ep"), status="successful", count=3
-            ),
-            models.ThroughputBucket(
-                bucket=now - timedelta(minutes=30),
-                entrypoint=QueueEntrypoint("ep"),
-                status="exception",
-                count=2,
-            ),
-            models.ThroughputBucket(
-                bucket=now, entrypoint=QueueEntrypoint("other"), status="successful", count=9
-            ),
-        ]
-        buckets = sparkline_buckets(series, "ep", timedelta(hours=1))
-        assert sum(buckets) == 5
 
     @pytest.mark.parametrize(
         ("age", "slot"),

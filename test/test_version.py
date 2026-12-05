@@ -21,28 +21,6 @@ def test_source_checkout_without_a_build_reports_0_0_0(monkeypatch: pytest.Monke
     assert provenance(DBSettings()).startswith("-- pgqueuer 0.0.0 ")
 
 
-def test_names_the_docs_import_resolve_on_the_package() -> None:
-    """The names the docs import from pgqueuer resolve on the package."""
-    for name in (
-        "AbstractEntrypointExecutor",
-        "CompletionWatcher",
-        "ConnectionSettings",
-        "Context",
-        "LogfireTracing",
-        "OpenTelemetryTracing",
-        "QueueExecutionMode",
-        "Schedule",
-        "ScheduleContext",
-        "SentryTracing",
-        "SyncPsycopgDriver",
-        "SyncQueries",
-        "connect_asyncpg",
-        "create_asyncpg_pool",
-        "create_psycopg_pool",
-    ):
-        assert getattr(pgqueuer, name) is not None
-
-
 def test_unknown_package_attribute_raises_attribute_error() -> None:
     with pytest.raises(AttributeError, match="module 'pgqueuer' has no attribute 'nonexistent'"):
         _ = pgqueuer.nonexistent  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]

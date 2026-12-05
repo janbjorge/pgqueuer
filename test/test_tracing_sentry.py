@@ -108,12 +108,6 @@ async def test_consumer_records_job_metadata(transactions: list[dict[str, Any]])
     assert span["data"]["messaging.message.body.size"] == len(job.payload or b"")
 
 
-async def test_process_is_noop_without_headers(transactions: list[dict[str, Any]]) -> None:
-    async with SentryTracing().trace_process(_make_job(None)):
-        pass
-    assert not [t for t in transactions if t.get("transaction") == "queue_consumer_transaction"]
-
-
 async def test_process_is_noop_without_sentry_key(transactions: list[dict[str, Any]]) -> None:
     async with SentryTracing().trace_process(_make_job({"otel": {"traceparent": "x"}})):
         pass

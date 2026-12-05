@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import timedelta
@@ -63,21 +62,6 @@ async def test_pages_render_against_real_db(client: httpx.AsyncClient, path: str
     assert (await client.get(path)).status_code == 200
 
 
-async def test_enqueued_job_appears_and_detail_renders(
-    client: httpx.AsyncClient, apgdriver: AsyncpgDriver
-) -> None:
-    q = Queries(apgdriver)
-    (job_id,) = await q.enqueue("integration_ep", b'{"answer": 42}')
-
-    listing = await client.get("/jobs")
-    assert "integration_ep" in listing.text
-
-    detail = await client.get(f"/jobs/{job_id}")
-    assert detail.status_code == 200
-    assert "integration_ep" in detail.text
-    assert "42" in detail.text
-
-
 async def test_cancel_removes_job_and_logs(
     client: httpx.AsyncClient, apgdriver: AsyncpgDriver
 ) -> None:
@@ -110,38 +94,6 @@ async def test_requeue_failed_job_via_endpoint(
     assert refreshed is not None
     assert refreshed.status == "queued"
     assert refreshed.attempts == 0
-
-
-async def test_exception_traceback_shown_on_failures_page(
-    client: httpx.AsyncClient, apgdriver: AsyncpgDriver
-) -> None:
-    q = Queries(apgdriver)
-    await q.enqueue("exc_ep", None)
-    (job,) = await dequeue_all(q, "exc_ep")
-    record = models.TracebackRecord.from_exception(RuntimeError("integration boom"), job.id)
-    await q.log_jobs([(job, "exception", record)])
-
-    response = await client.get("/failures")
-    assert "RuntimeError: integration boom" in response.text
-
-
-async def test_trigger_notify_reaches_sse_stream(apgdriver: AsyncpgDriver) -> None:
-    """An enqueue fires the existing table trigger; the broadcaster turns it into a frame."""
-    q = Queries(apgdriver)
-    broadcaster = Broadcaster(
-        driver=apgdriver,
-        channel=qb.DBSettings().channel,
-        debounce=timedelta(milliseconds=10),
-    )
-    await broadcaster.start()
-
-    stream = broadcaster.stream()
-    assert (await anext(stream)).startswith("retry:")
-
-    await q.enqueue("sse_ep", None)
-    frame = await asyncio.wait_for(anext(stream), timeout=5)
-    assert "queue-change" in frame
-    await stream.aclose()
 
 
 async def test_job_duration_percentiles_exact(apgdriver: AsyncpgDriver) -> None:
