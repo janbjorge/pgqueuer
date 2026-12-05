@@ -85,11 +85,9 @@ class NotificationPort(Protocol):
     async def notify_health_check(self, health_check_event_id) -> None: ...
 ```
 
-**NotificationChannel**: the channel that the repository notifies on. It is
-separate from `NotificationPort`, so a custom repository without it still works.
-The core then reads `repository.qbe.settings.channel` and emits a
-`DeprecationWarning`. The next major release removes this fallback and moves
-`channel` into `NotificationPort`.
+**NotificationChannel**: the channel that the repository notifies on. A custom
+repository without it still works. The core then reads
+`repository.qbe.settings.channel`.
 
 ```python
 @runtime_checkable

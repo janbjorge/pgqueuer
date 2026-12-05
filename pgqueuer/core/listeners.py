@@ -154,18 +154,7 @@ def listener_for(
 
 
 def channel_of(repository: RepositoryPort) -> types.Channel:
-    """Return the channel that *repository* notifies on.
-
-    A repository without ``NotificationChannel`` falls back to
-    ``repository.qbe.settings.channel`` and emits a ``DeprecationWarning``.
-    """
+    """Return the channel that *repository* notifies on."""
     if isinstance(repository, NotificationChannel):
         return repository.channel
-    warnings.warn(
-        f"{type(repository).__name__} has no channel, so PgQueuer reads qbe.settings.channel. "
-        "Add a channel property (see pgqueuer.ports.repository.NotificationChannel). "
-        "The next major release removes this fallback.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
     return types.Channel(repository.qbe.settings.channel)
