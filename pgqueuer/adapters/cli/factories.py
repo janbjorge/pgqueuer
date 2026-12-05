@@ -5,9 +5,10 @@ import inspect
 import sys
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
+@runtime_checkable
 class Factory(Protocol):
     """User factory callable; CLI extra arguments are forwarded positionally."""
 
@@ -18,13 +19,13 @@ def load_factory(factory: str | Factory) -> Factory:
     """Resolve a factory: a ``module:attr`` import path, or pass-through if already callable."""
     sys.path.insert(0, str(Path.cwd()))
 
-    if callable(factory):
+    if isinstance(factory, Factory):
         return factory
 
     module_name, factory_name = factory.split(":", 1)
     module = importlib.import_module(module_name)
     loaded: object = getattr(module, factory_name)
-    if not callable(loaded):
+    if not isinstance(loaded, Factory):
         raise TypeError(f"{factory!r} does not resolve to a callable, got {type(loaded).__name__}")
     return loaded
 

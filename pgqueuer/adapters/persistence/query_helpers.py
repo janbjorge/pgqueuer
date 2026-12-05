@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TypeVar
@@ -51,9 +51,9 @@ def normalize_enqueue_params(
     )
 
     normed_execute_after = (
-        [x or timedelta(seconds=0) for x in execute_after]
-        if isinstance(execute_after, Sequence)
-        else [execute_after or timedelta(seconds=0)]
+        [execute_after or timedelta(seconds=0)]
+        if isinstance(execute_after, timedelta)
+        else [x or timedelta(seconds=0) for x in execute_after]
     )
 
     dedupe_key = [None] * len(normed_entrypoint) if dedupe_key is None else dedupe_key

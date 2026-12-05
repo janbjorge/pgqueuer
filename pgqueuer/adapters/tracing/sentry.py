@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
 
 from pgqueuer.domain.models import Job
@@ -49,7 +49,7 @@ class SentryTracing(TracingProtocol):
             transaction.set_status("ok")
 
     @asynccontextmanager
-    async def trace_process(self, job: Job) -> AsyncIterator[None]:
+    async def trace_process(self, job: Job) -> AsyncGenerator[None, None]:
         """Wrap consumer processing of *job* in a Sentry transaction + span."""
         if not has_sentry() or job.headers is None:
             yield

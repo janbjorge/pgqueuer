@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any
 
@@ -40,7 +40,7 @@ async def recorded(
     release: asyncio.Event,
     burst_heard: asyncio.Event | None = None,
     **run_kwargs: Any,
-) -> AsyncIterator[asyncio.Queue[Wait]]:
+) -> AsyncGenerator[asyncio.Queue[Wait]]:
     """Run *qm* and yield every wait it starts, tagged with the jobs it has picked by then."""
     waits: asyncio.Queue[Wait] = asyncio.Queue()
     picked = 0

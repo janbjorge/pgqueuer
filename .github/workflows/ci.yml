@@ -271,6 +271,9 @@ jobs:
       - name: Run Mypy Type Check
         if: ${{ always() }}
         run: uv run mypy .
+      - name: Run ty Type Check
+        if: ${{ always() }}
+        run: uv run ty check
       - name: Test Docs Build
         if: ${{ always() }}
         run: uv run pytest test/test_docs_agent_guide.py

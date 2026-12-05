@@ -140,7 +140,7 @@ def test_dequeue_args_are_rebound_every_call() -> None:
     first = compose(2, 3, builder)
     entrypoints = first.args[0]
     assert isinstance(entrypoints, list)
-    entrypoints.append("evil")
+    entrypoints.append("evil")  # ty: ignore[invalid-argument-type]
 
     second = compose(2, 3, builder)
     assert second.args[0] == ["fetch"]
@@ -213,7 +213,7 @@ def test_block_measures_the_margin_without_the_elided_line() -> None:
 def test_composed_query_is_immutable() -> None:
     query = ComposedQuery(sql="SELECT 1", args=())
     with pytest.raises(dataclasses.FrozenInstanceError):
-        query.sql = "SELECT 2"  # type: ignore[misc]
+        query.sql = "SELECT 2"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
 
 
 @pytest.mark.parametrize(

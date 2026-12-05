@@ -82,7 +82,7 @@ def test_load_factory_sys_path_modified(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_load_factory_with_callable() -> None:
-    def factory_function(arg: Any) -> Any:
+    def factory_function(*args: object, arg: Any) -> Any:
         return arg
 
     factory_callable = partial(factory_function, arg=42)

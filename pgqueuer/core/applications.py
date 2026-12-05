@@ -237,7 +237,8 @@ class PgQueuer:
             for t in tasks:
                 t.cancel()
             for outcome in await asyncio.gather(*tasks, return_exceptions=True):
-                if isinstance(outcome, Exception) and outcome is not raised:
+                # ty drops the except branch's `raised = exc` (it re-raises), so it sees None here.
+                if isinstance(outcome, Exception) and outcome is not raised:  # ty: ignore[redundant-condition-strict]
                     logconfig.logger.error("Manager failed during shutdown", exc_info=outcome)
 
     def entrypoint(

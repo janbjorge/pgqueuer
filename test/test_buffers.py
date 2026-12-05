@@ -20,8 +20,8 @@ class _FakeJobLogSink:
     def __init__(self, fn: Callable[[list[Any]], Awaitable[None]]) -> None:
         self._fn = fn
 
-    async def log_jobs(self, items: list[Any]) -> None:
-        await self._fn(items)
+    async def log_jobs(self, job_status: list[Any]) -> None:
+        await self._fn(job_status)
 
 
 def job_faker(
@@ -182,7 +182,7 @@ async def test_job_buffer_flush_order(max_size: int) -> None:
     ) as buffer:
         items = [(job_faker(), "successful") for _ in range(max_size)]
         for item in items:
-            await buffer.add(item)  # type: ignore[arg-type]
+            await buffer.add(item)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     assert helper_buffer == items
 

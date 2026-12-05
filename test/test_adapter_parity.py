@@ -13,9 +13,9 @@ Statistic rows are summed per entrypoint, priority, and status.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypeAlias, assert_never
+from typing import Literal, TypeAlias, assert_never, cast
 
 import pytest
 
@@ -92,7 +92,7 @@ def log_sequences(logs: list[Log]) -> list[tuple[int, tuple[str, ...]]]:
     return sorted((job_id, tuple(statuses)) for job_id, statuses in groups.items())
 
 
-def norm_list(value: list[object]) -> object:
+def norm_list(value: Sequence[object]) -> object:
     if not value:
         return []
     head = value[0]
@@ -152,7 +152,7 @@ async def snapshot(q: Repository) -> dict[str, object]:
 def as_jobs(value: object) -> list[Job]:
     if not isinstance(value, list) or not all(isinstance(item, Job) for item in value):
         raise AssertionError(value)
-    return value
+    return cast(list[Job], value)
 
 
 def as_id(value: object) -> JobId:
@@ -430,7 +430,7 @@ async def test_delete_schedule_null_keep_matches(apgdriver: AsyncpgDriver) -> No
         nightly = CronExpressionEntrypoint(CronEntrypoint("ep"), CronExpression("0 3 * * *"))
         hourly = CronExpressionEntrypoint(CronEntrypoint("ep"), CronExpression("0 * * * *"))
         await q.insert_schedule({nightly: timedelta(0), hourly: timedelta(0)})
-        unset = CronExpressionEntrypoint(CronEntrypoint("ep"), None)  # type: ignore[arg-type]
+        unset = CronExpressionEntrypoint(CronEntrypoint("ep"), None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         await q.delete_schedule(set(), {CronEntrypoint("ep")}, keep={nightly, unset})
         return [str(row.expression) for row in await q.peek_schedule()]
 

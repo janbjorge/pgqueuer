@@ -98,7 +98,7 @@ def test_sync_entrypoint_raises_type_error(accepts_context: bool) -> None:
         EntrypointExecutor(
             EntrypointExecutorParameters(
                 concurrency_limit=10,
-                func=sync_fn,  # type: ignore[arg-type]
+                func=sync_fn,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
                 accepts_context=accepts_context,
             )
         )

@@ -52,7 +52,7 @@ async def test_enqueue_single(queries: InMemoryQueries) -> None:
 
 async def test_enqueue_keeps_bytearray_payload(queries: InMemoryQueries) -> None:
     """The in-memory queue keeps a bytearray payload unchanged."""
-    [job_id] = await queries.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
+    [job_id] = await queries.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
     assert queries.job_table.rows[job_id].payload == b"x"
 
 

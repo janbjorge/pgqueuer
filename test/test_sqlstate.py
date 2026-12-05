@@ -129,7 +129,7 @@ class FetchBoom:
 
 
 async def dequeue_jobs(driver: object) -> list[Job]:
-    return await Queries(driver).dequeue(  # type: ignore[arg-type]
+    return await Queries(driver).dequeue(  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         batch_size=1,
         entrypoints={QueueEntrypoint("fetch"): EntrypointExecutionParameter(1)},
         queue_manager_id=QueueManagerId(uuid.uuid4()),
@@ -170,11 +170,11 @@ def test_raising_duplicate_job_translates_unique_violation() -> None:
 
 
 async def enqueue_job(driver: object) -> object:
-    return await Queries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]
+    return await Queries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 def sync_enqueue_job(driver: object) -> object:
-    return SyncQueries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]
+    return SyncQueries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 async def test_enqueue_translates_unique_violation_to_duplicate_job() -> None:

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, TypedDict
 
@@ -89,7 +89,7 @@ def _psycopg_connect_kwargs(settings: ConnectionSettings) -> PsycopgConnectKwarg
 async def connect_asyncpg(
     dsn: str | None = None,
     settings: ConnectionSettings | None = None,
-) -> AsyncIterator[asyncpg.Connection]:
+) -> AsyncGenerator[asyncpg.Connection, None]:
     """Open a single asyncpg connection honoring ``ConnectionSettings``."""
     import asyncpg
 
@@ -105,14 +105,15 @@ async def connect_asyncpg(
 async def connect_psycopg(
     dsn: str | None = None,
     settings: ConnectionSettings | None = None,
-) -> AsyncIterator[psycopg.AsyncConnection]:
+) -> AsyncGenerator[psycopg.AsyncConnection, None]:
     """Open a single psycopg connection honoring ``ConnectionSettings``."""
     import psycopg
 
     dsn, settings = _resolve(dsn, settings)
     async with await psycopg.AsyncConnection.connect(
         dsn or "",
-        **_psycopg_connect_kwargs(settings),
+        # PsycopgConnectKwargs has no other keys; mypy cannot spell a closed TypedDict yet.
+        **_psycopg_connect_kwargs(settings),  # ty: ignore[invalid-argument-type]
     ) as connection:
         yield connection
 
@@ -121,7 +122,7 @@ async def connect_psycopg(
 async def create_asyncpg_pool(
     dsn: str | None = None,
     settings: ConnectionSettings | None = None,
-) -> AsyncIterator[asyncpg.Pool]:
+) -> AsyncGenerator[asyncpg.Pool, None]:
     """Create an asyncpg pool sized/configured by ``ConnectionSettings``."""
     import asyncpg
 
@@ -139,7 +140,7 @@ async def create_asyncpg_pool(
 async def create_psycopg_pool(
     dsn: str | None = None,
     settings: ConnectionSettings | None = None,
-) -> AsyncIterator[psycopg_pool.AsyncConnectionPool]:
+) -> AsyncGenerator[psycopg_pool.AsyncConnectionPool, None]:
     """Create a psycopg async pool sized/configured by ``ConnectionSettings``."""
     import psycopg_pool
 

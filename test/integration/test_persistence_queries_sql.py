@@ -202,7 +202,7 @@ async def test_large_batch_atomicity_10k_jobs(
         priorities,
         dedupe_key=dedupe_keys,
         on_conflict="raise",  # type: ignore[call-overload]
-    )
+    )  # ty: ignore[no-matching-overload]
 
     assert len(jids) == N
     size = await q.queue_size()
@@ -225,7 +225,7 @@ async def test_on_conflict_skip_shape_preservation(
         [0] * 5,
         dedupe_key=dedupe_keys,
         on_conflict="skip",  # type: ignore[call-overload]
-    )
+    )  # ty: ignore[no-matching-overload]
 
     assert len(jids) == 5
     assert jids[0] is not None

@@ -398,9 +398,9 @@ async def test_run_manager_dispatches_to_queue_manager() -> None:
 
     async def spy_run(**kwargs: object) -> None:
         called_with.update(kwargs)
-        return await original_run(**kwargs)  # type: ignore[arg-type]
+        return await original_run(**kwargs)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
-    qm.run = spy_run  # type: ignore[assignment]
+    qm.run = spy_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     await supervisor.run_manager(
         qm,
@@ -451,9 +451,9 @@ async def test_run_manager_dispatches_to_pgqueuer() -> None:
 
     async def spy_run(**kwargs: object) -> None:
         called_with.update(kwargs)
-        return await original_run(**kwargs)  # type: ignore[arg-type]
+        return await original_run(**kwargs)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
-    pgq.run = spy_run  # type: ignore[assignment]
+    pgq.run = spy_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     await supervisor.run_manager(
         pgq,

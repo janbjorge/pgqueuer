@@ -228,7 +228,7 @@ def test_queries_builders_share_passed_settings(
 @pytest.mark.usefixtures("clean_connection_env")
 def test_sync_queries_uses_passed_settings() -> None:
     settings = DBSettings(prefix="billing_")
-    q = SyncQueries(InMemoryDriver(), settings)  # type: ignore[arg-type]
+    q = SyncQueries(InMemoryDriver(), settings)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     assert q.qbq.settings is settings
 
 

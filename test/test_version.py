@@ -45,4 +45,4 @@ def test_names_the_docs_import_resolve_on_the_package() -> None:
 
 def test_unknown_package_attribute_raises_attribute_error() -> None:
     with pytest.raises(AttributeError, match="module 'pgqueuer' has no attribute 'nonexistent'"):
-        _ = pgqueuer.nonexistent  # type: ignore[attr-defined]
+        _ = pgqueuer.nonexistent  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]

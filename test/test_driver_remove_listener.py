@@ -57,9 +57,9 @@ async def test_asyncpg_remove_listener_keeps_other_callbacks(pool: bool) -> None
     """remove_listener unhooks only the given callback (#886)."""
     connection = FakeAsyncpgConnection()
     driver = (
-        AsyncpgPoolDriver(FakePool(connection))  # type: ignore[arg-type]
+        AsyncpgPoolDriver(FakePool(connection))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         if pool
-        else AsyncpgDriver(connection)  # type: ignore[arg-type]
+        else AsyncpgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     )
     removed: list[str | bytes | bytearray] = []
     kept: list[str | bytes | bytearray] = []
@@ -162,7 +162,7 @@ class GatedPsycopgConnection(FakePsycopgConnection):
 async def test_psycopg_remove_listener_stops_watcher() -> None:
     """remove_listener cancels the watcher and UNLISTENs once nothing listens (#886)."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     received: list[str | bytes | bytearray] = []
     await driver.add_listener("ch", received.append)
 
@@ -182,7 +182,7 @@ async def test_asyncpg_pool_keeps_listener_until_last_exit() -> None:
     """A nested exit leaves the shared listener connection in place (#895)."""
     connection = FakeAsyncpgConnection()
     pool = FakePool(connection)
-    driver = AsyncpgPoolDriver(pool)  # type: ignore[arg-type]
+    driver = AsyncpgPoolDriver(pool)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     received: list[str | bytes | bytearray] = []
 
     async with driver:
@@ -199,7 +199,7 @@ async def test_asyncpg_pool_keeps_listener_until_last_exit() -> None:
 async def test_psycopg_delivers_each_notify_to_its_channel() -> None:
     """Every NOTIFY reaches the callbacks of its own channel, and only those (#894)."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     on_a: list[str | bytes | bytearray] = []
     on_b: list[str | bytes | bytearray] = []
     await driver.add_listener("a", on_a.append)
@@ -216,7 +216,7 @@ async def test_psycopg_delivers_each_notify_to_its_channel() -> None:
 async def test_psycopg_remove_listener_keeps_other_channels() -> None:
     """Removing one channel's listener leaves other channels receiving."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     on_b: list[str | bytes | bytearray] = []
     await driver.add_listener("a", print)
     await driver.add_listener("b", on_b.append)
@@ -232,7 +232,7 @@ async def test_psycopg_remove_listener_keeps_other_channels() -> None:
 async def test_psycopg_keeps_listening_until_last_exit() -> None:
     """A nested exit does not stop the shared watcher (#895)."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     received: list[str | bytes | bytearray] = []
 
     async with driver:
@@ -248,7 +248,7 @@ async def test_psycopg_keeps_listening_until_last_exit() -> None:
 async def test_psycopg_driver_can_be_entered_again() -> None:
     """After the last exit, entering again starts listening afresh (#895)."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     first: list[str | bytes | bytearray] = []
     second: list[str | bytes | bytearray] = []
 
@@ -266,7 +266,7 @@ async def test_psycopg_driver_can_be_entered_again() -> None:
 async def test_psycopg_last_exit_waits_for_watcher() -> None:
     """The last exit waits until the notify watcher finishes."""
     connection = GatedPsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     async with driver:
         await driver.add_listener("ch", lambda _: None)
         await connection.started.wait()
@@ -282,7 +282,7 @@ async def test_psycopg_last_exit_waits_for_watcher() -> None:
 async def test_psycopg_aexit_swallows_notifies_error() -> None:
     """A failed notifies() watcher does not raise from the last exit."""
     connection = GatedPsycopgConnection(error=RuntimeError("notifies failed"))
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     async with driver:
         await driver.add_listener("ch", lambda _: None)
         await connection.started.wait()
@@ -298,7 +298,7 @@ async def test_psycopg_aexit_swallows_notifies_error() -> None:
 async def test_psycopg_two_channels_share_one_watcher() -> None:
     """One connection has one notifies() reader; extra LISTENs reuse it."""
     connection = FakePsycopgConnection()
-    driver = PsycopgDriver(connection)  # type: ignore[arg-type]
+    driver = PsycopgDriver(connection)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     ignored: list[str | bytes | bytearray] = []
     await driver.add_listener("a", ignored.append)
     watcher = driver._watcher

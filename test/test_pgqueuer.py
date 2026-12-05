@@ -225,7 +225,7 @@ async def test_pgqueuer_from_asyncpg_connection_with_resources(dsn: str) -> None
 
     connection = await asyncpg.connect(dsn=dsn)
     try:
-        custom_resources = {"shared_cache": {}, "counter": 0}
+        custom_resources: dict[str, object] = {"shared_cache": {}, "counter": 0}
         pgq = PgQueuer.from_asyncpg_connection(
             connection,
             resources=custom_resources,
@@ -285,7 +285,7 @@ async def test_pgqueuer_from_asyncpg_pool_with_resources(dsn: str) -> None:
 
     pool = await asyncpg.create_pool(dsn=dsn, min_size=2, max_size=5)
     try:
-        custom_resources = {"db_pool": pool, "request_count": 0}
+        custom_resources: dict[str, object] = {"db_pool": pool, "request_count": 0}
         pgq = PgQueuer.from_asyncpg_pool(
             pool,
             resources=custom_resources,
@@ -344,7 +344,7 @@ async def test_pgqueuer_from_psycopg_connection_with_resources(dsn: str) -> None
 
     connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
     try:
-        custom_resources = {"psycopg_conn": connection, "transaction_count": 0}
+        custom_resources: dict[str, object] = {"psycopg_conn": connection, "transaction_count": 0}
         pgq = PgQueuer.from_psycopg_connection(
             connection,
             resources=custom_resources,

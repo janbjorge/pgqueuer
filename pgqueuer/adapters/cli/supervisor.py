@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import signal
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import ExitStack, asynccontextmanager, contextmanager, nullcontext, suppress
 from datetime import timedelta
 from typing import Protocol, TypeAlias, runtime_checkable
@@ -32,7 +32,7 @@ def setup_shutdown_handlers(manager: object, shutdown: asyncio.Event) -> Manager
 
 
 @contextmanager
-def setup_signal_handlers(shutdown: asyncio.Event) -> Iterator[None]:
+def setup_signal_handlers(shutdown: asyncio.Event) -> Generator[None, None, None]:
     """Set *shutdown* on SIGINT/SIGTERM until exit. Do nothing where async signals fail."""
 
     def set_shutdown(signum: int) -> None:
@@ -83,7 +83,7 @@ class UnwrittenJobLogs:
         self.entries: list[buffers.JobLogEntry] = []
 
     @asynccontextmanager
-    async def around(self, manager: object) -> AsyncIterator[None]:
+    async def around(self, manager: object) -> AsyncGenerator[None, None]:
         carrier = manager if isinstance(manager, CarriesUnwrittenJobLogs) else None
         if self.entries and carrier is not None:
             await carrier.write_job_ends(self.entries)

@@ -188,7 +188,7 @@ async def test_run_budget_reaches_dequeue(
         seen.append(kwargs["global_concurrency_limit"])
         return await original(*args, **kwargs)
 
-    qm.queries.dequeue = spying_dequeue
+    qm.queries.dequeue = spying_dequeue  # ty: ignore[invalid-assignment]
 
     @qm.entrypoint("fetch")
     async def fetch(job: Job) -> None: ...
@@ -218,7 +218,7 @@ async def test_periodic_log_aggregation_loops_until_shutdown() -> None:
             if calls >= 3:
                 qm.shutdown.set()
 
-    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]
+    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     async def keep_marking_work() -> None:
         # Stands in for `_dispatch` incrementing `jobs_logged` concurrently;
@@ -250,7 +250,7 @@ async def test_periodic_log_aggregation_skips_when_idle() -> None:
             nonlocal calls
             calls += 1
 
-    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]
+    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     task = asyncio.ensure_future(qm._run_periodic_log_aggregation(timedelta(seconds=0)))
     try:
         for _ in range(3):
@@ -297,7 +297,7 @@ async def test_periodic_log_aggregation_survives_aggregate_errors() -> None:
                 qm.shutdown.set()
             raise RuntimeError("boom")
 
-    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]
+    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     qm.jobs_logged = 1
     async with asyncio.timeout(5):
         await qm._run_periodic_log_aggregation(timedelta(seconds=0))
