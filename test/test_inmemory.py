@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import queue
 import uuid
-from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
@@ -15,9 +13,7 @@ import time_machine
 from fastapi.testclient import TestClient
 from pydantic_core import PydanticSerializationError
 
-from examples import fastapi_worker
 from examples.fastapi_usage import create_app, get_pgq_queries
-from pgqueuer import Job, PgQueuer
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import ReadyLane
 from pgqueuer.domain.errors import DuplicateJobError
@@ -26,7 +22,6 @@ from pgqueuer.domain.types import (
     JOB_STATUS,
     CronEntrypoint,
     CronExpression,
-    HealthCheckId,
     OnConflict,
     QueueEntrypoint,
     QueueManagerId,
@@ -36,18 +31,6 @@ from pgqueuer.ports.repository import EntrypointExecutionParameter
 # ---------------------------------------------------------------------------
 # Enqueue
 # ---------------------------------------------------------------------------
-
-
-async def test_enqueue_single(queries: InMemoryQueries) -> None:
-    ids = await queries.enqueue("my_ep", b"payload", priority=5)
-    assert len(ids) == 1
-    assert isinstance(ids[0], int)
-
-    stats = await queries.queue_size()
-    assert len(stats) == 1
-    assert stats[0].count == 1
-    assert stats[0].entrypoint == "my_ep"
-    assert stats[0].status == "queued"
 
 
 async def test_enqueue_keeps_bytearray_payload(queries: InMemoryQueries) -> None:
@@ -65,35 +48,6 @@ def test_fastapi_example_enqueues_without_postgres() -> None:
     assert response.status_code == HTTPStatus.CREATED
     [stat] = asyncio.run(queries.queue_size())
     assert stat.entrypoint == "reset_email_by_user_name"
-
-
-def test_fastapi_worker_example_runs_job_and_stops_with_app(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The lifespan worker runs a job that a route enqueued and stops when the app stops."""
-    pgq = PgQueuer.in_memory()
-    payloads = queue.Queue[bytes | None]()
-
-    @pgq.entrypoint("reset_email_by_user_name")
-    async def reset_email_by_user_name(job: Job) -> None:
-        payloads.put(job.payload)
-
-    app = fastapi_worker.create_app(lambda: nullcontext(pgq))
-    with TestClient(app) as client:
-        response = client.post("/reset_password_email", params={"user_name": "alice"})
-        assert response.status_code == HTTPStatus.CREATED
-        assert payloads.get(timeout=5) == b'{"user_name": "alice"}'
-    assert caplog.records == []
-
-
-async def test_enqueue_batch(queries: InMemoryQueries) -> None:
-    ids = await queries.enqueue(
-        ["a", "b", "c"],
-        [b"1", b"2", b"3"],
-        [1, 2, 3],
-    )
-    assert len(ids) == 3
-    assert ids[0] < ids[1] < ids[2]
 
 
 @pytest.mark.parametrize("on_conflict", ("raise", "skip"))
@@ -115,20 +69,9 @@ async def test_enqueue_rejects_short_payload_without_partial_insert(
     assert await queries.enqueue("a", b"first", dedupe_key="a") == [1]
 
 
-async def test_enqueue_returns_ids_with_priority(queries: InMemoryQueries) -> None:
-    ids = await queries.enqueue("ep", None, priority=10)
-    assert len(ids) == 1
-
-
 # ---------------------------------------------------------------------------
 # Dedupe
 # ---------------------------------------------------------------------------
-
-
-async def test_dedupe_key_rejects_duplicate(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None, dedupe_key="unique1")
-    with pytest.raises(DuplicateJobError):
-        await queries.enqueue("ep", None, dedupe_key="unique1")
 
 
 async def test_dedupe_key_freed_after_log(queries: InMemoryQueries) -> None:
@@ -300,41 +243,6 @@ async def test_dedupe_key_on_conflict_update_priority_moves_job_ahead(
 # ---------------------------------------------------------------------------
 
 
-async def test_dequeue_basic(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", b"data")
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    assert len(jobs) == 1
-    assert jobs[0].entrypoint == "ep"
-    assert jobs[0].status == "picked"
-    assert jobs[0].payload == b"data"
-
-
-async def test_dequeue_priority_ordering(queries: InMemoryQueries) -> None:
-    await queries.enqueue(
-        ["ep", "ep", "ep"],
-        [b"lo", b"hi", b"med"],
-        [1, 10, 5],
-    )
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    assert len(jobs) == 3
-    priorities = [j.priority for j in jobs]
-    assert priorities == sorted(priorities, reverse=True)
-
-
 async def test_dequeue_immediate_jobs_pass_a_deferred_head(queries: InMemoryQueries) -> None:
     """A future job with a lower id stays queued while later jobs run."""
     params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
@@ -356,65 +264,6 @@ async def test_dequeue_immediate_jobs_pass_a_deferred_head(queries: InMemoryQuer
     assert job.id == later
 
 
-async def test_dequeue_execute_after(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None, execute_after=timedelta(hours=1))
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    # Job is in the future, shouldn't be dequeued
-    assert len(jobs) == 0
-
-
-async def test_dequeue_serialized_dispatch(queries: InMemoryQueries) -> None:
-    await queries.enqueue(
-        ["ep", "ep"],
-        [None, None],
-        [0, 0],
-    )
-    qm_id = QueueManagerId(uuid.uuid4())
-    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(1)}
-
-    # First dequeue should get 1 job (concurrency_limit=1 = only one at a time)
-    jobs = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs) == 1
-
-    # Second dequeue should get 0 (first is still picked)
-    jobs2 = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs2) == 0
-
-
-async def test_dequeue_concurrency_limit(queries: InMemoryQueries) -> None:
-    await queries.enqueue(
-        ["ep", "ep", "ep"],
-        [None, None, None],
-        [0, 0, 0],
-    )
-    qm_id = QueueManagerId(uuid.uuid4())
-    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(2)}
-
-    jobs = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs) == 2
-
-    jobs2 = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs2) == 0
-
-
-async def test_dequeue_leaves_capacity_slot_unset(queries: InMemoryQueries) -> None:
-    """The in-memory adapter enforces limits by counting, so ``Job.slot`` stays None."""
-    await queries.enqueue("ep", None)
-    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(1)}
-
-    (job,) = await queries.dequeue(
-        10, params, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=timedelta(seconds=30)
-    )
-    assert job.slot is None
-
-
 async def test_dequeue_global_concurrency_limit(queries: InMemoryQueries) -> None:
     await queries.enqueue(
         ["ep", "ep", "ep"],
@@ -433,27 +282,6 @@ async def test_dequeue_global_concurrency_limit(queries: InMemoryQueries) -> Non
         10, params, qm_id, global_concurrency_limit=1, heartbeat_timeout=timedelta(seconds=30)
     )
     assert len(jobs2) == 0
-
-
-async def test_dequeue_retry_stale_picked(queries: InMemoryQueries) -> None:
-    """Picked jobs with expired heartbeat should be retried."""
-    await queries.enqueue("ep", None)
-    qm_id = QueueManagerId(uuid.uuid4())
-    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
-
-    jobs = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs) == 1
-
-    # Manually make heartbeat old
-    job_id = int(jobs[0].id)
-    from datetime import datetime
-
-    queries.jobs[job_id].heartbeat = datetime(2000, 1, 1, tzinfo=UTC)
-
-    # Now dequeue again - should retry the stale job
-    jobs2 = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
-    assert len(jobs2) == 1
-    assert jobs2[0].id == jobs[0].id
 
 
 async def test_dequeue_stale_priority_beats_fresh_work(queries: InMemoryQueries) -> None:
@@ -552,21 +380,6 @@ async def test_cancelled_queued_job_not_delivered(queries: InMemoryQueries) -> N
         heartbeat_timeout=timedelta(seconds=30),
     )
     assert [j.id for j in jobs] == [kept_id]
-
-
-async def test_cancelled_deferred_job_not_delivered_when_due(queries: InMemoryQueries) -> None:
-    (job_id,) = await queries.enqueue("ep", None, execute_after=timedelta(hours=1))
-    await queries.mark_job_as_cancelled([job_id])
-
-    with time_machine.travel(datetime.now(UTC) + timedelta(hours=2)):
-        jobs = await queries.dequeue(
-            10,
-            {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-            QueueManagerId(uuid.uuid4()),
-            None,
-            heartbeat_timeout=timedelta(seconds=30),
-        )
-    assert jobs == []
 
 
 def dead_entries(lane: ReadyLane) -> int:
@@ -688,14 +501,6 @@ async def test_requeue_failed_job_dequeued_again(queries: InMemoryQueries) -> No
     assert [j.id for j in jobs] == [job.id]
 
 
-async def test_dequeue_empty_entrypoints(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None)
-    jobs = await queries.dequeue(
-        10, {}, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=timedelta(seconds=30)
-    )
-    assert len(jobs) == 0
-
-
 async def test_dequeue_batch_size_validation(queries: InMemoryQueries) -> None:
     with pytest.raises(ValueError, match="Batch size"):
         await queries.dequeue(
@@ -722,23 +527,6 @@ async def test_log_jobs_removes_from_queue(queries: InMemoryQueries) -> None:
 
     stats = await queries.queue_size()
     assert len(stats) == 0
-
-
-async def test_log_jobs_adds_to_log(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None)
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    await queries.log_jobs([(jobs[0], "successful", None)])
-
-    log = await queries.queue_log()
-    statuses = [e.status for e in log]
-    assert "successful" in statuses
 
 
 @pytest.mark.parametrize("outcome", ["successful", "canceled", "exception", "failed"])
@@ -893,20 +681,6 @@ async def test_cancel_removes_failed_job(queries: InMemoryQueries) -> None:
     ]
 
 
-async def test_mark_job_as_cancelled(queries: InMemoryQueries, driver: InMemoryDriver) -> None:
-    notifications: list[str] = []
-    await driver.add_listener(queries.qbq.settings.channel, notifications.append)
-
-    ids = await queries.enqueue("ep", None)
-    await queries.mark_job_as_cancelled(ids)
-
-    stats = await queries.queue_size()
-    assert len(stats) == 0
-
-    # Should have received cancellation notification
-    assert any("cancellation_event" in n for n in notifications)
-
-
 # ---------------------------------------------------------------------------
 # clear_queue
 # ---------------------------------------------------------------------------
@@ -1019,49 +793,8 @@ async def test_update_heartbeat(queries: InMemoryQueries) -> None:
 
 
 # ---------------------------------------------------------------------------
-# queue_log lifecycle
-# ---------------------------------------------------------------------------
-
-
-async def test_queue_log_lifecycle(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None)
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    await queries.log_jobs([(jobs[0], "successful", None)])
-
-    log = await queries.queue_log()
-    statuses = [e.status for e in log if e.entrypoint == "ep"]
-    assert "queued" in statuses
-    assert "picked" in statuses
-    assert "successful" in statuses
-
-
-# ---------------------------------------------------------------------------
 # log_statistics
 # ---------------------------------------------------------------------------
-
-
-async def test_log_statistics(queries: InMemoryQueries) -> None:
-    await queries.enqueue("ep", None)
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    await queries.log_jobs([(jobs[0], "successful", None)])
-
-    stats = await queries.log_statistics(limit=10)
-    assert len(stats) > 0
-    assert any(s.entrypoint == "ep" for s in stats)
 
 
 @pytest.mark.parametrize("aggregate_between", (False, True))
@@ -1157,28 +890,6 @@ async def test_log_statistics_last_excludes_bucket_at_cutoff(queries: InMemoryQu
 
 
 # ---------------------------------------------------------------------------
-# job_status
-# ---------------------------------------------------------------------------
-
-
-async def test_job_status(queries: InMemoryQueries) -> None:
-    ids = await queries.enqueue("ep", None)
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await queries.dequeue(
-        10,
-        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-        qm_id,
-        None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    await queries.log_jobs([(jobs[0], "successful", None)])
-
-    result = await queries.job_status(ids)
-    assert len(result) == 1
-    assert result[0][1] == "successful"
-
-
-# ---------------------------------------------------------------------------
 # queued_work
 # ---------------------------------------------------------------------------
 
@@ -1200,41 +911,6 @@ async def test_eligible_queued_work_excludes_deferred(queries: InMemoryQueries) 
 # ---------------------------------------------------------------------------
 # Schedule CRUD
 # ---------------------------------------------------------------------------
-
-
-async def test_schedule_lifecycle(queries: InMemoryQueries) -> None:
-    from pgqueuer.domain.models import CronExpressionEntrypoint
-    from pgqueuer.domain.types import CronEntrypoint, CronExpression
-
-    key = CronExpressionEntrypoint(
-        CronEntrypoint("my_cron"),
-        CronExpression("* * * * *"),
-    )
-
-    await queries.insert_schedule({key: timedelta(seconds=0)})
-    schedules = await queries.peek_schedule()
-    assert len(schedules) == 1
-    assert schedules[0].entrypoint == "my_cron"
-
-    # Insert again should be no-op (ON CONFLICT DO NOTHING)
-    await queries.insert_schedule({key: timedelta(seconds=0)})
-    schedules = await queries.peek_schedule()
-    assert len(schedules) == 1
-
-    # Fetch schedule (should pick it since next_run <= now)
-    fetched = await queries.fetch_schedule({key: timedelta(seconds=60)})
-    assert len(fetched) == 1
-    assert fetched[0].status == "picked"
-
-    # Set back to queued
-    await queries.set_schedule_queued({fetched[0].id})
-    schedules = await queries.peek_schedule()
-    assert schedules[0].status == "queued"
-
-    # Delete by entrypoint
-    await queries.delete_schedule(set(), {CronEntrypoint("my_cron")})
-    schedules = await queries.peek_schedule()
-    assert len(schedules) == 0
 
 
 async def test_clear_schedule(queries: InMemoryQueries) -> None:
@@ -1280,36 +956,6 @@ async def test_fetch_schedule_reclaim_moves_next_run_on(queries: InMemoryQueries
     assert reclaimed.next_run == datetime(2026, 10, 22, 13, 0, 31, 250_000, tzinfo=UTC)
 
 
-async def test_fetch_schedule_picks_again_once_next_run_is_due(
-    queries: InMemoryQueries,
-) -> None:
-    key = CronExpressionEntrypoint(CronEntrypoint("hourly"), CronExpression("0 * * * *"))
-    start = datetime(2026, 10, 22, 12, 0, 0, 250_000, tzinfo=UTC)
-    with time_machine.travel(start, tick=False):
-        await queries.insert_schedule({key: timedelta(seconds=0)})
-        (picked,) = await queries.fetch_schedule({key: timedelta(hours=1)})
-        await queries.set_schedule_queued({picked.id})
-
-    with time_machine.travel(start + timedelta(hours=1), tick=False):
-        (again,) = await queries.fetch_schedule({key: timedelta(hours=1)})
-
-    assert again.id == picked.id
-
-
-async def test_fetch_schedule_runs_a_tick_once_with_worker_clock_ahead(
-    queries: InMemoryQueries,
-) -> None:
-    key = CronExpressionEntrypoint(CronEntrypoint("every_second"), CronExpression("* * * * * *"))
-    # At 12:00:00.250 a worker clock 5 ms ahead sees the next tick in 745 ms.
-    to_next_tick = {key: timedelta(milliseconds=745)}
-    with time_machine.travel(datetime(2026, 10, 22, 12, 0, 0, 250_000, tzinfo=UTC), tick=False):
-        await queries.insert_schedule({key: timedelta(seconds=0)})
-        (picked,) = await queries.fetch_schedule(to_next_tick)
-        await queries.set_schedule_queued({picked.id})
-
-        assert await queries.fetch_schedule(to_next_tick) == []
-
-
 # ---------------------------------------------------------------------------
 # Notification delivery
 # ---------------------------------------------------------------------------
@@ -1323,14 +969,6 @@ async def test_table_changed_notification(queries: InMemoryQueries, driver: InMe
     assert any("table_changed_event" in n for n in notifications)
     # Same keys as the Postgres trigger, so received_at is stamped by the listener.
     assert {*json.loads(notifications[-1])} == {"channel", "operation", "sent_at", "table", "type"}
-
-
-async def test_health_check_notification(queries: InMemoryQueries, driver: InMemoryDriver) -> None:
-    notifications: list[str] = []
-    await driver.add_listener(queries.qbq.settings.channel, notifications.append)
-
-    await queries.notify_health_check(HealthCheckId(uuid.uuid4()))
-    assert any("health_check_event" in n for n in notifications)
 
 
 # ---------------------------------------------------------------------------

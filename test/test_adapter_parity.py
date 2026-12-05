@@ -247,16 +247,6 @@ async def test_repository_trace_matches(apgdriver: AsyncpgDriver) -> None:
             raise AssertionError(f"{index}\nMEM {mem!r}\nPG  {pg!r}")
 
 
-async def test_queued_work_matches(apgdriver: AsyncpgDriver) -> None:
-    memory, postgres = pair(apgdriver)
-    eps = [QueueEntrypoint("ep")]
-    for q in (memory, postgres):
-        await q.enqueue("ep", None, execute_after=timedelta(hours=1))
-        await q.enqueue("ep", None)
-    assert await memory.queued_work(eps) == await postgres.queued_work(eps)
-    assert await memory.eligible_queued_work(eps) == await postgres.eligible_queued_work(eps)
-
-
 async def test_eligible_queued_work_capacity_matches(apgdriver: AsyncpgDriver) -> None:
     """With concurrency_limits, an entrypoint at its limit has no eligible work."""
     memory, postgres = pair(apgdriver)

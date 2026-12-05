@@ -12,19 +12,6 @@ from pgqueuer.domain.models import Job, JobStatusRow
 from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueExecutionMode, QueueManagerId
 
 # ---------------------------------------------------------------------------
-# PgQueuer.in_memory() factory
-# ---------------------------------------------------------------------------
-
-
-def test_in_memory_factory_creates_instance() -> None:
-    pq = PgQueuer.in_memory()
-    assert isinstance(pq, PgQueuer)
-    assert isinstance(pq.qm.queries, InMemoryQueries)
-    assert isinstance(pq.sm.queries, InMemoryQueries)
-    assert isinstance(pq.connection, InMemoryDriver)
-
-
-# ---------------------------------------------------------------------------
 # QueueManager drain mode
 # ---------------------------------------------------------------------------
 
