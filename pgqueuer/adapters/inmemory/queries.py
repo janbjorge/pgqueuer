@@ -23,6 +23,7 @@ from pgqueuer.domain.models import utc_now
 from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import (
+    Channel,
     CronEntrypoint,
     HealthCheckId,
     JobId,
@@ -391,6 +392,10 @@ class InMemoryQueries:
             type="cancellation_event",
         )
         await self.driver.notify(self.settings.channel, event.model_dump_json())
+
+    @property
+    def channel(self) -> Channel:
+        return Channel(self.settings.channel)
 
     async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
         await self.driver.add_listener(channel, callback)

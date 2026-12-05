@@ -14,7 +14,7 @@ from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback
-from pgqueuer.ports.repository import NotificationListener
+from pgqueuer.ports.repository import NotificationChannel, NotificationListener
 
 
 class PGNoticeEventListener(asyncio.Queue[models.TableChangedEvent]):
@@ -151,3 +151,10 @@ def listener_for(
         stacklevel=3,
     )
     return DriverListener(driver if driver is not None else repository.driver)
+
+
+def channel_of(repository: RepositoryPort) -> types.Channel:
+    """Return the channel that *repository* notifies on."""
+    if isinstance(repository, NotificationChannel):
+        return repository.channel
+    return types.Channel(repository.qbe.settings.channel)

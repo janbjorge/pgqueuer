@@ -268,6 +268,18 @@ async def test_completion_watcher_listens_on_the_queries_channel() -> None:
         assert not driver._listeners["ch_pgqueuer"]
 
 
+class OtherChannelQueries(InMemoryQueries):
+    @property
+    def channel(self) -> Channel:
+        return Channel("other_ch")
+
+
+@pytest.mark.usefixtures("clean_connection_env")
+def test_core_reads_the_channel_of_the_repository() -> None:
+    driver = InMemoryDriver()
+    assert PgQueuer(driver, queries=OtherChannelQueries(driver)).qm.channel == "other_ch"
+
+
 @pytest.mark.usefixtures("clean_connection_env")
 def test_channel_default_resolves_at_construction(monkeypatch: pytest.MonkeyPatch) -> None:
     """The default channel follows PGQUEUER_PREFIX set after pgqueuer was imported."""

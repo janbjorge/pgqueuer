@@ -14,6 +14,12 @@
 
 ## v2.4.0
 
+### Added
+
+- `Queries.channel`, `InMemoryQueries.channel` and the `NotificationChannel`
+  protocol. The core reads the channel from the repository. A repository
+  without `channel` still works: the core then reads `qbe.settings.channel`.
+
 ### Deprecated
 
 - The `driver` argument of `CompletionWatcher`. It now emits a

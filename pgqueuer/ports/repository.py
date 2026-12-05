@@ -313,6 +313,14 @@ class NotificationListener(Protocol):
         ...
 
 
+@runtime_checkable
+class NotificationChannel(Protocol):
+    """Repository that names the channel its notifications go to."""
+
+    @property
+    def channel(self) -> types.Channel: ...
+
+
 class SchemaManagementPort(Protocol):
     """DDL operations for installing, upgrading, and inspecting the schema."""
 

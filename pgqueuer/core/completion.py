@@ -90,7 +90,9 @@ class CompletionWatcher:
     async def __aenter__(self) -> Self:
         if self.refresh_interval is not None:
             self.task_manager.add(asyncio.create_task(self._poll_for_change(self.refresh_interval)))
-        await self.listener.add_listener(self.queries.qbe.settings.channel, self._is_relevant_event)
+        await self.listener.add_listener(
+            listeners.channel_of(self.queries), self._is_relevant_event
+        )
         self._schedule_refresh_waiters()
         return self
 
@@ -109,7 +111,7 @@ class CompletionWatcher:
             self.shutdown.set()
             await self.task_manager.gather_tasks()
             await self.listener.remove_listener(
-                self.queries.qbe.settings.channel, self._is_relevant_event
+                listeners.channel_of(self.queries), self._is_relevant_event
             )
         return False
 
