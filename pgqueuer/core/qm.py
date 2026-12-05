@@ -470,7 +470,7 @@ class QueueManager:
         likewise enforced in SQL, so batches keep their full size regardless
         of the tightest registered limit.
         ``heartbeat_timeout`` is the staleness threshold for re-picking a job;
-        heartbeats are emitted at half this interval.
+        heartbeats are emitted at half this interval. It must be positive.
         ``log_aggregation_interval`` drives a background task that folds
         ``pgqueuer_log`` into ``pgqueuer_statistics`` on a timer instead of only
         on stats reads; pass ``timedelta(0)`` to disable (pure on-demand).
@@ -478,6 +478,12 @@ class QueueManager:
         # Drop the previous run's ends before anything here can raise.
         self.unwritten_job_logs = []
         self.listening.clear()
+
+        # Zero or negative would make every running job stale at once, so other
+        # workers run it again.
+        if heartbeat_timeout <= timedelta(0):
+            raise ValueError(f"heartbeat_timeout must be positive. Got {heartbeat_timeout!r}")
+
         await self.verify_structure()
 
         # Unset gets a finite budget so one worker cannot claim a whole backlog (#1090).
