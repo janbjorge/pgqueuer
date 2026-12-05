@@ -110,17 +110,6 @@ class PgQueuerPostgresContainer(DockerContainer):
         )
 
 
-@pytest.fixture(scope="session", autouse=True)
-def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
-    """Provide uvloop if available; fallback to default policy."""
-    try:
-        import uvloop  # not installed on Windows
-    except ModuleNotFoundError:
-        return asyncio.DefaultEventLoopPolicy()
-    policy: asyncio.AbstractEventLoopPolicy = uvloop.EventLoopPolicy()
-    return policy
-
-
 @pytest.fixture
 def clean_connection_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clear connection-related env vars so tests see a deterministic environment."""
