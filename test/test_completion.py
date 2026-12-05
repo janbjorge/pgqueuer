@@ -363,6 +363,14 @@ async def test_completion_is_terminal(apgdriver: db.Driver, status: JOB_STATUS) 
     assert CompletionWatcher(queries=Queries(apgdriver))._is_terminal(status)
 
 
+def test_completion_driver_argument_is_deprecated(
+    driver: InMemoryDriver, queries: InMemoryQueries
+) -> None:
+    with pytest.warns(DeprecationWarning, match="driver argument of CompletionWatcher") as rec:
+        CompletionWatcher(driver, queries=queries)
+    assert rec[0].filename == __file__
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Debounce-specific tests
 # ─────────────────────────────────────────────────────────────────────

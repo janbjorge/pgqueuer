@@ -14,19 +14,11 @@
 
 ## v2.4.0
 
-### Added
-
-- `CompletionWatcher(queries=queries)` needs no driver. A store without a SQL
-  driver can build a watcher.
-
 ### Deprecated
 
 - The `driver` argument of `CompletionWatcher`. It now emits a
   `DeprecationWarning`. Pass only `queries=`. It will be removed in the next
   major release.
-- `QueueRepositoryPort.driver`. The core reads it only for a repository
-  without `add_listener` and `remove_listener`. Keep your own reference to
-  the driver. It will be removed in the next major release.
 
 ### Fixed
 

@@ -129,8 +129,7 @@ inheritance or registration required.
 
 `QueueManager` and `SchedulerManager` accept a `queries` argument (a `RepositoryPort`)
 as the first positional parameter. The underlying driver is accessed via
-`queries.driver`. That `driver` property is deprecated and the next major release
-removes it, so keep your own reference to the driver:
+`queries.driver`:
 
 ```python
 @dataclasses.dataclass
