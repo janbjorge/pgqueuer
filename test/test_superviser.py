@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 import signal
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from functools import partial
@@ -99,7 +99,7 @@ async def test_runit_normal_operation(
     shutdown_event: asyncio.Event,
 ) -> None:
     @asynccontextmanager
-    async def foo() -> AsyncIterator[PgQueuer]:
+    async def foo() -> AsyncGenerator[PgQueuer]:
         yield pg_queuer
 
     # Run runit in the background
@@ -137,7 +137,7 @@ async def test_runit_with_partial_function(
     shutdown_event: asyncio.Event,
 ) -> None:
     @asynccontextmanager
-    async def foo(arg: object) -> AsyncIterator[PgQueuer]:
+    async def foo(arg: object) -> AsyncGenerator[PgQueuer]:
         yield pg_queuer
 
     # Run runit in the background
@@ -184,7 +184,7 @@ async def test_runit_restart_on_failure(
     pg_queuer.run = failing_run
 
     @asynccontextmanager
-    async def foo() -> AsyncIterator[PgQueuer]:
+    async def foo() -> AsyncGenerator[PgQueuer]:
         yield pg_queuer
 
     # Run runit in the background
@@ -224,7 +224,7 @@ async def test_runit_restarts_when_pgqueuer_inner_run_fails() -> None:
     calls = 0
 
     @asynccontextmanager
-    async def factory() -> AsyncIterator[PgQueuer]:
+    async def factory() -> AsyncGenerator[PgQueuer]:
         nonlocal calls
         calls += 1
         pgq = PgQueuer.in_memory()
@@ -264,7 +264,7 @@ async def test_runit_pgqueuer_failure_without_restart_still_raises() -> None:
     """Without restart_on_failure, a real PgQueuer.run failure must propagate."""
 
     @asynccontextmanager
-    async def factory() -> AsyncIterator[PgQueuer]:
+    async def factory() -> AsyncGenerator[PgQueuer]:
         pgq = PgQueuer.in_memory()
 
         async def boom(*args: object, **kwargs: object) -> None:
@@ -369,7 +369,7 @@ async def test_restart_writes_job_end_the_first_run_could_not() -> None:
     shared.dequeue = dequeue
 
     @asynccontextmanager
-    async def factory() -> AsyncIterator[QueueManager]:
+    async def factory() -> AsyncGenerator[QueueManager]:
         nonlocal cycle
         cycle += 1
         qm = QueueManager(shared)
@@ -405,7 +405,7 @@ async def test_runit_drain_exits_once_with_restart_on_failure() -> None:
     calls = 0
 
     @asynccontextmanager
-    async def factory() -> AsyncIterator[PgQueuer]:
+    async def factory() -> AsyncGenerator[PgQueuer]:
         nonlocal calls
         calls += 1
         yield PgQueuer.in_memory()
@@ -434,7 +434,7 @@ async def test_runit_no_restart_on_failure(
     pg_queuer.run = failing_run
 
     @asynccontextmanager
-    async def foo() -> AsyncIterator[PgQueuer]:
+    async def foo() -> AsyncGenerator[PgQueuer]:
         yield pg_queuer
 
     with pytest.raises(Exception, match="Simulated failure"):
@@ -454,7 +454,7 @@ async def test_runit_no_restart_on_failure(
 async def test_runit_negative_restart_delay(shutdown_event: asyncio.Event) -> None:
     with pytest.raises(ValueError, match="'restart_delay' must be >= 0"):
         await supervisor.runit(
-            factory=...,  # type: ignore[arg-type]
+            factory=...,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             dequeue_timeout=timedelta(seconds=1),
             batch_size=10,
             restart_delay=timedelta(seconds=-1),
@@ -472,7 +472,7 @@ async def test_run_manager_invalid_manager() -> None:
 
     with pytest.raises(NotImplementedError, match=r"Unsupported instance type: .*InvalidManager.*"):
         await supervisor.run_manager(
-            InvalidManager(),  # type: ignore[arg-type]
+            InvalidManager(),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             dequeue_timeout=timedelta(seconds=1),
             batch_size=10,
             mode=QueueExecutionMode.continuous,
@@ -507,7 +507,7 @@ async def test_run_manager_forwards_heartbeat_timeout_queue_manager(
     async def capture_run(**kwargs: object) -> None:
         captured.update(kwargs)
 
-    queue_manager.run = capture_run  # type: ignore[assignment]
+    queue_manager.run = capture_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     await supervisor.run_manager(
         queue_manager,
         dequeue_timeout=timedelta(seconds=1),
@@ -529,7 +529,7 @@ async def test_run_manager_forwards_heartbeat_timeout_pg_queuer(
     async def capture_run(**kwargs: object) -> None:
         captured.update(kwargs)
 
-    pg_queuer.run = capture_run  # type: ignore[assignment]
+    pg_queuer.run = capture_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     await supervisor.run_manager(
         pg_queuer,
         dequeue_timeout=timedelta(seconds=1),
@@ -550,7 +550,7 @@ async def test_shutdown_on_listener_failure(queue_manager: QueueManager) -> None
         await asyncio.sleep(0.1)
         raise RuntimeError("Mocked")
 
-    queue_manager.listener_healthy = mocked_listener_healthy  # type: ignore[assignment]
+    queue_manager.listener_healthy = mocked_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     with pytest.raises(RuntimeError):
         await supervisor.run_manager(
             queue_manager,
@@ -571,7 +571,7 @@ async def test_listener_failure_ends_run_before_dequeue_timeout(
         await asyncio.sleep(0.1)
         raise FailingListenerError
 
-    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]
+    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     with pytest.raises(FailingListenerError):
         await asyncio.wait_for(
             queue_manager.run(
@@ -591,7 +591,7 @@ async def test_listener_failure_without_shutdown_does_not_spin(
     async def failing_listener_healthy(timeout: timedelta) -> HealthCheckEvent:
         raise FailingListenerError
 
-    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]
+    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     dequeue_calls = 0
     real_dequeue = queue_manager.queries.dequeue
@@ -599,7 +599,7 @@ async def test_listener_failure_without_shutdown_does_not_spin(
     async def counting_dequeue(**kwargs: object) -> list[Job]:
         nonlocal dequeue_calls
         dequeue_calls += 1
-        return await real_dequeue(**kwargs)  # type: ignore[arg-type]
+        return await real_dequeue(**kwargs)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(queue_manager.queries, "dequeue", counting_dequeue)
 

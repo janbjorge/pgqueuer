@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import cast
 
 import asyncpg
 
@@ -33,10 +34,8 @@ async def create_pgqueuer() -> PgQueuer:
         ctx.resources["processed_jobs"] = processed
         feature_flags = ctx.resources["feature_flags"]
         assert isinstance(feature_flags, dict)
-        print(
-            f"Processed message: {job!r} "
-            f"(processed_jobs={processed}, beta_mode={feature_flags['beta_mode']})"
-        )
+        beta_mode = cast("dict[str, bool]", feature_flags)["beta_mode"]
+        print(f"Processed message: {job!r} (processed_jobs={processed}, beta_mode={beta_mode})")
 
     @pgq.schedule("scheduled_every_minute", "* * * * *")
     async def scheduled_every_minute(schedule: Schedule) -> None:

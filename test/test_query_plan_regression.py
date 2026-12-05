@@ -390,7 +390,7 @@ async def _dequeue_picked_backlog(driver: db.Driver, stale: int) -> tuple[set[ob
         for n in nodes
     )
     rows = await driver.fetch(query.sql, *query.args)
-    return {row["id"] for row in rows}, read
+    return {row["id"] for row in rows}, read  # ty: ignore[unsound-return]
 
 
 async def test_dequeue_stale_scan_skips_live_picked_jobs(apgdriver: db.Driver) -> None:

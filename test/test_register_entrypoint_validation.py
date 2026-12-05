@@ -36,7 +36,7 @@ def test_duplicate_name_is_rejected_at_decorator_creation() -> None:
 def test_non_integer_concurrency_limit_is_rejected() -> None:
     qm = _qm()
     with pytest.raises(ValueError, match="Concurrency limit must be int"):
-        qm.entrypoint("ep", concurrency_limit="5")  # type: ignore[arg-type]
+        qm.entrypoint("ep", concurrency_limit="5")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 def test_boolean_concurrency_limit_is_accepted_today() -> None:
@@ -61,7 +61,7 @@ def test_zero_concurrency_limit_is_accepted() -> None:
 def test_non_boolean_accepts_context_is_rejected() -> None:
     qm = _qm()
     with pytest.raises(ValueError, match="accepts_context must be boolean or None"):
-        qm.entrypoint("ep", accepts_context="yes")(_handler)  # type: ignore[arg-type]
+        qm.entrypoint("ep", accepts_context="yes")(_handler)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("value", [True, False, None])
@@ -74,11 +74,11 @@ def test_valid_accepts_context_values(value: bool | None) -> None:
 def test_unknown_on_failure_is_rejected() -> None:
     qm = _qm()
     with pytest.raises(ValueError, match="on_failure must be one of"):
-        qm.entrypoint("ep", on_failure="explode")(_handler)  # type: ignore[arg-type]
+        qm.entrypoint("ep", on_failure="explode")(_handler)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("policy", ["delete", "hold"])
 def test_valid_on_failure_values(policy: str) -> None:
     qm = _qm()
-    qm.entrypoint("ep", on_failure=policy)(_handler)  # type: ignore[arg-type]
+    qm.entrypoint("ep", on_failure=policy)(_handler)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     assert "ep" in qm.entrypoint_registry

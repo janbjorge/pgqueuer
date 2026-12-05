@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -54,7 +54,7 @@ class Gate:
 
 
 @contextlib.asynccontextmanager
-async def worker(qm: QueueManager, gate: Gate, **run_kwargs: Any) -> AsyncIterator[None]:
+async def worker(qm: QueueManager, gate: Gate, **run_kwargs: Any) -> AsyncGenerator[None]:
     task = asyncio.create_task(qm.run(dequeue_timeout=hour(), **run_kwargs))
     try:
         yield

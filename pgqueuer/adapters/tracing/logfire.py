@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
 
 from pgqueuer.domain.models import Job
@@ -36,7 +36,7 @@ class LogfireTracing(TracingProtocol):
                     yield {"logfire": dict(logfire.propagate.get_context())}
 
     @asynccontextmanager
-    async def trace_process(self, job: Job) -> AsyncIterator[None]:
+    async def trace_process(self, job: Job) -> AsyncGenerator[None, None]:
         """Wrap consumer processing of *job* in a Logfire span when SDK + headers present."""
         if not has_logfire() or job.headers is None:
             yield

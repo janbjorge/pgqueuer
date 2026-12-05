@@ -111,7 +111,7 @@ async def test_failed_periodic_health_check_is_logged(
     (record,) = error_records.records
     assert record.levelno == logging.ERROR
     assert "listener health check failed" in record.getMessage().lower()
-    assert record.exc_info is not None
+    assert isinstance(record.exc_info, tuple)
     assert record.exc_info[0] is FailingListenerError
 
 

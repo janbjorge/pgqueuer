@@ -41,7 +41,7 @@ async def claimed_when_first_idle(q: RepositoryPort) -> int:
         claimed += len(jobs)
         return jobs
 
-    q.dequeue = counting_dequeue
+    q.dequeue = counting_dequeue  # ty: ignore[invalid-assignment]
 
     original_timeout = qm._effective_dequeue_timeout
 

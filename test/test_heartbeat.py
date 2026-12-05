@@ -87,7 +87,7 @@ async def test_no_heartbeat_when_job_completes_before_interval() -> None:
     """
 
     class _NoopSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
+        async def update_heartbeat(self, job_ids: list[JobId]) -> None:
             pass
 
     class DummyBuffer(HeartbeatBuffer):
@@ -99,7 +99,7 @@ async def test_no_heartbeat_when_job_completes_before_interval() -> None:
             )
             self.received = 0
 
-        async def add(self, _: object) -> None:
+        async def add(self, item: object) -> None:
             self.received += 1
 
     hbuf = DummyBuffer()
@@ -118,12 +118,12 @@ async def test_heartbeat_exit_propagates_caller_cancel() -> None:
         def __init__(self) -> None:
             super().__init__(max_size=10, timeout=timedelta(seconds=0), repository=_FakeSink())
 
-        async def add(self, _: object) -> None:
+        async def add(self, item: object) -> None:
             adding.set()
             await release.wait()
 
     class _FakeSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
+        async def update_heartbeat(self, job_ids: list[JobId]) -> None:
             pass
 
     beat = Heartbeat(JobId(1), timedelta(milliseconds=10), BlockingBuffer())
@@ -149,7 +149,7 @@ async def test_heartbeat_exit_propagates_caller_cancel() -> None:
 
 async def test_heartbeat_keeps_buffer_ticking() -> None:
     class _NoopSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
+        async def update_heartbeat(self, job_ids: list[JobId]) -> None:
             pass
 
     class DummyBuffer(HeartbeatBuffer):
@@ -161,7 +161,7 @@ async def test_heartbeat_keeps_buffer_ticking() -> None:
             )
             self.received = 0
 
-        async def add(self, _: object) -> None:
+        async def add(self, item: object) -> None:
             self.received += 1
 
     hbuf = DummyBuffer()

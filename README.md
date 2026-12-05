@@ -172,7 +172,7 @@ PgQueuer uses [Testcontainers](https://testcontainers.com/?language=python) to s
 
 ```bash
 uv sync --frozen  # install dependencies
-uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run pytest  # full check suite
+uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run ty check && uv run pytest  # full check suite
 ```
 
 ## License

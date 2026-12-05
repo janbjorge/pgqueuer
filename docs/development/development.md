@@ -22,6 +22,7 @@ uv run ruff check .
 
 # 3. Type checks
 uv run mypy .
+uv run ty check
 
 # 4. Full test suite (auto-starts and tears down a disposable PostgreSQL)
 uv run pytest
@@ -39,7 +40,7 @@ others. To install one group only, as CI does:
 | Group | Contents |
 |-------|----------|
 | `test` | pytest and plugins, Testcontainers, and every runtime extra |
-| `lint` | ruff, mypy, import-linter, type stubs |
+| `lint` | ruff, mypy, ty, import-linter, type stubs |
 | `bench` | the asyncpg and psycopg drivers and tqdm, for `tools/benchmark.py` |
 | `docs` | MkDocs and its plugins |
 
@@ -122,5 +123,6 @@ uv sync --frozen
 uv run ruff check .
 uv run lint-imports
 uv run mypy .
+uv run ty check
 uv run pytest -v
 ```

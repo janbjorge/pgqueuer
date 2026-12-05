@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 from pgqueuer.ports.driver import Driver, NotifyCallback, SyncDriver
 
@@ -64,8 +64,9 @@ class PsycopgDriver(Driver):
         from psycopg.rows import dict_row
 
         cursor = AsyncRawCursor(self._connection, row_factory=dict_row)
-        await cursor.execute(query, args or None)
-        return await cursor.fetchall()
+        # Query text comes from the qb builder over validated identifiers; values are bind params.
+        await cursor.execute(query, args or None)  # ty: ignore[invalid-argument-type]
+        return cast("list[dict[str, object]]", await cursor.fetchall())
 
     async def execute(
         self,
@@ -75,7 +76,8 @@ class PsycopgDriver(Driver):
         from psycopg import AsyncRawCursor
 
         cursor = AsyncRawCursor(self._connection)
-        await cursor.execute(query, args or None)
+        # Query text comes from the qb builder over validated identifiers; values are bind params.
+        await cursor.execute(query, args or None)  # ty: ignore[invalid-argument-type]
         return cursor.statusmessage or ""
 
     async def notify(self, channel: str, payload: str) -> None:
@@ -195,5 +197,6 @@ class SyncPsycopgDriver(SyncDriver):
         from psycopg.rows import dict_row
 
         cursor = RawCursor(self._connection, row_factory=dict_row)
-        cursor.execute(query, args or None)
-        return cursor.fetchall()
+        # Query text comes from the qb builder over validated identifiers; values are bind params.
+        cursor.execute(query, args or None)  # ty: ignore[invalid-argument-type]
+        return cast("list[dict[str, object]]", cursor.fetchall())

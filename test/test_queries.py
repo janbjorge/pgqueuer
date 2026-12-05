@@ -48,8 +48,8 @@ def test_sync_enqueue_rejects_short_payload_without_null_padding(pgdriver: db.Sy
 async def test_enqueue_stores_bytearray_and_memoryview_payload(apgdriver: db.Driver) -> None:
     """PostgreSQL stores a bytearray or memoryview payload as bytes."""
     q = queries.Queries(apgdriver)
-    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]
-    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]
+    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
+    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
     rows = await fetch_jobs_by_id(apgdriver, [x_id, y_id])
     assert (rows[x_id]["payload"], rows[y_id]["payload"]) == (b"x", b"y")
 
@@ -1227,7 +1227,7 @@ async def test_overlapping_aggregation_counts_each_log_row_once(
         async with asyncio.timeout(10):
             await read
     finally:
-        if read is not None and not read.done():
+        if read is not None and not read.done():  # ty: ignore[redundant-condition-strict]
             read.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await read

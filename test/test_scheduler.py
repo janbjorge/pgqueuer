@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.db import AsyncpgDriver
@@ -289,7 +290,7 @@ async def test_scheduler_run_beats_while_draining_after_error(
         if scheduler.active_heartbeat_ids:
             failed.set()
             raise RuntimeError("fetch failed")
-        return await fetch_schedule(entrypoints)  # type: ignore[arg-type]
+        return await fetch_schedule(entrypoints)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     async def count_heartbeat(ids: set[ScheduleId]) -> None:
         nonlocal beats_after_failure
@@ -535,7 +536,7 @@ async def test_two_second_schedule_keeps_its_cadence_postgres(apgdriver: Asyncpg
     assert span > 4.5, span
 
 
-async def fetches_in_two_seconds(scheduler: SchedulerManager, mocker: Mock) -> int:
+async def fetches_in_two_seconds(scheduler: SchedulerManager, mocker: MockerFixture) -> int:
     """Run *scheduler* for 2 s and count its fetch_schedule calls."""
     fetch = mocker.spy(scheduler.queries, "fetch_schedule")
     await asyncio.gather(

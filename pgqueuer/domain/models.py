@@ -5,7 +5,7 @@ import dataclasses
 import traceback
 from collections.abc import MutableMapping
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple, cast
 
 import anyio
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, RootModel, field_validator
@@ -55,7 +55,8 @@ class Event(BaseModel):
 class TableChangedEvent(Event):
     """Row-level change on the queue table."""
 
-    type: Literal["table_changed_event"]
+    # The Literal is AnyEvent's discriminator; no code assigns `type` after parsing.
+    type: Literal["table_changed_event"]  # ty: ignore[incompatible-mutable-override]
     operation: OPERATIONS
     table: str
 
@@ -63,7 +64,8 @@ class TableChangedEvent(Event):
 class CancellationEvent(Event):
     """Request cancellation of *ids*."""
 
-    type: Literal["cancellation_event"]
+    # The Literal is AnyEvent's discriminator; no code assigns `type` after parsing.
+    type: Literal["cancellation_event"]  # ty: ignore[incompatible-mutable-override]
     ids: list[JobId]
 
 
@@ -71,7 +73,8 @@ class HealthCheckEvent(Event):
     """Echo response for a health-check probe; ``id`` matches the originating probe."""
 
     id: HealthCheckId
-    type: Literal["health_check_event"]
+    # The Literal is AnyEvent's discriminator; no code assigns `type` after parsing.
+    type: Literal["health_check_event"]  # ty: ignore[incompatible-mutable-override]
 
 
 class AnyEvent(
@@ -93,7 +96,7 @@ def parse_headers(value: object) -> dict[str, object] | None:
     if isinstance(value, (str, bytes)):
         with contextlib.suppress(ValueError):
             value = from_json(value)
-    return value if isinstance(value, dict) else None
+    return cast("dict[str, object]", value) if isinstance(value, dict) else None
 
 
 class Job(BaseModel):
@@ -129,7 +132,7 @@ class Job(BaseModel):
     def header_section(self, key: str) -> dict[str, object] | None:
         """Return the nested header dict under *key*, or None when absent or not a dict."""
         section = None if self.headers is None else self.headers.get(key)
-        return section if isinstance(section, dict) else None
+        return cast("dict[str, object]", section) if isinstance(section, dict) else None
 
     def logfire_headers(self) -> dict[str, object] | None:
         """Return the ``logfire`` sub-dict from job headers, or None."""
@@ -348,7 +351,9 @@ class TracebackRecord(BaseModel):
         if isinstance(value, dict):
             return {cls.escape_nul(key): cls.escape_nul(item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
-            return type(value)(cls.escape_nul(item) for item in value)
+            items = (cls.escape_nul(item) for item in value)
+            # ty reads list(...) on an isinstance-narrowed list as taking only Never items.
+            return type(value)(items)  # ty: ignore[invalid-argument-type]
         return value
 
     @classmethod

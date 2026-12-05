@@ -84,6 +84,13 @@ class AppConfig:
             os.environ["PGQUEUER_DSN"] = self.pg_dsn
 
 
+def app_config(ctx: Context) -> AppConfig:
+    config: object = ctx.obj
+    if not isinstance(config, AppConfig):
+        raise TypeError(f"expected AppConfig on the CLI context, got {type(config).__name__}")
+    return config
+
+
 def main(
     ctx: Context,
     prefix: str = typer.Option(
@@ -145,7 +152,7 @@ def create_default_queries_factory(
 @contextlib.asynccontextmanager
 async def yield_queries(ctx: Context) -> AsyncGenerator[queries.Queries, None]:
     """Yield Queries from the user-supplied factory or the built-in default."""
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     factory_fn: Callable[[], object]
     if config.factory_fn_ref:
         factory_fn = factories.load_factory(config.factory_fn_ref)
@@ -283,7 +290,7 @@ def install(
     durability: sql_cmd.DurabilityOption = None,
     create_schema: sql_cmd.CreateSchemaOption = True,
 ) -> None:
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     durability = config.settings.durability if durability is None else durability
     settings = config.settings.model_copy(update={"durability": durability})
 
@@ -389,7 +396,7 @@ def upgrade(
     ),
     widen_id: sql_cmd.WidenIdOption = None,
 ) -> None:
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     widen_id = config.settings.widen_id if widen_id is None else widen_id
     settings = config.settings.model_copy(update={"widen_id": widen_id})
 
@@ -457,7 +464,7 @@ def web(
         ) from exc
 
     logconfig.setup_fancy_logger(logconfig.LogLevel.INFO)
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     uvicorn.run(
         create_web_app(config.pg_dsn or None, settings=config.settings), host=host, port=port
     )

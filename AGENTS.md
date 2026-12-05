@@ -32,13 +32,14 @@ integrations go in `[project.optional-dependencies]`.
 
 ```bash
 # Run ALL checks (recommended before any PR)
-uv sync --frozen && uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run pytest
+uv sync --frozen && uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run ty check && uv run pytest
 
 # Individual checks
 uv run ruff check .         # Lint (ruff)
 uv run ruff format . --check  # Format check
 uv run lint-imports         # Hexagonal architecture boundary validation
 uv run mypy .               # Type checking (strict, targets Python 3.11)
+uv run ty check             # Type checking (ty, beside mypy)
 
 # Run all tests (parallel by default: 2 xdist workers, one Postgres container each)
 uv run pytest
@@ -162,6 +163,8 @@ To deprecate a dataclass field, make its default the only member of an `Enum` cl
 - **Lint rules**: `select = ["ALL"]` (max-complexity=15, google docstring convention). Every entry in `ignore` carries its reason in `pyproject.toml`; to ignore a new rule, add it there with a reason, or use `# noqa: <code>` with a reason at one site.
 - **isort**: combined-as-imports, furthest-to-closest relative imports
 - **Mypy** `strict = true` plus `warn_unreachable` and the error codes `truthy-bool`, `truthy-iterable`, `redundant-expr`, `unused-awaitable`, `possibly-undefined`, `ignore-without-code`; Pydantic plugin with `init_typed`; targets Python 3.11. Inside `pgqueuer/`, `tools/` and `examples/` the overrides add `disallow_any_explicit` and `disallow_any_unimported`. Run it as `uv run mypy . --no-incremental`; the incremental cache has reported green on stale signatures.
+- **ty** runs beside mypy (`uv run ty check`), pinned in the `lint` group because minor ty releases add new errors; bump it on purpose. `[tool.ty]` turns on the opt-in rules from ty's "Stricter checking" guide plus `strict-equality-semantics` and `strict-generic-narrowing`, and warnings fail the run. mypy owns the checks ty lacks (`warn_unreachable`, `comparison-overlap`, `truthy-bool`, implicit re-export, the Pydantic plugin's `init_typed`, the `Any` ban). ty adds unsound `Any` returns and assignments, `LiteralString`, deprecations and Protocol mismatches that mypy misses. A change must pass both.
+- **Suppressions are per checker.** ty ignores `type: ignore` (`respect-type-ignore-comments = false`), so each checker reads only its own comment: `# type: ignore[<mypy-code>]` for mypy, `# ty: ignore[<ty-rule>]` for ty. A line both flag carries `# type: ignore[code]  # ty: ignore[rule]` in that order, because mypy only parses a leading `type: ignore`. Both report unused suppressions, so a stale one fails CI.
 
 ### Import Rules
 

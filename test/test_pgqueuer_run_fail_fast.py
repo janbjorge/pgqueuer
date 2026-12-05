@@ -20,7 +20,7 @@ async def test_pgqueuer_run_propagates_scheduler_failure(caplog: pytest.LogCaptu
     async def scheduler_manager_run() -> None:
         raise RuntimeError("scheduler failure")
 
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]
+    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     pgq.sm.run = scheduler_manager_run
 
     with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="scheduler failure"):
@@ -45,7 +45,7 @@ async def test_pgqueuer_run_propagates_queue_failure(caplog: pytest.LogCaptureFi
             scheduler_cancelled.set()
             raise
 
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]
+    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     pgq.sm.run = scheduler_manager_run
 
     with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="queue failure"):
@@ -65,7 +65,7 @@ async def test_pgqueuer_run_normal_shutdown_no_exception() -> None:
     async def scheduler_manager_run() -> None:
         await pgq.shutdown.wait()
 
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]
+    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     pgq.sm.run = scheduler_manager_run
 
     # Trigger shutdown after a brief delay
@@ -95,7 +95,7 @@ async def test_pgqueuer_run_both_fail_propagates_first(caplog: pytest.LogCapture
         finally:
             raise RuntimeError("scheduler failure")
 
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]
+    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     pgq.sm.run = scheduler_manager_run
 
     with (
@@ -106,7 +106,7 @@ async def test_pgqueuer_run_both_fail_propagates_first(caplog: pytest.LogCapture
 
     assert pgq.shutdown.is_set()
     (record,) = caplog.records
-    assert record.exc_info is not None
+    assert isinstance(record.exc_info, tuple)
     logged = record.exc_info[1]
     assert isinstance(logged, RuntimeError)
     assert str(logged) == "scheduler failure"
@@ -121,7 +121,7 @@ async def test_pgqueuer_run_cancelled_externally() -> None:
     async def scheduler_manager_run() -> None:
         await asyncio.Future()
 
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]
+    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     pgq.sm.run = scheduler_manager_run
 
     task = asyncio.create_task(pgq.run())

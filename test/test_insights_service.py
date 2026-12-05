@@ -86,7 +86,7 @@ class TestCheckBucket:
                 return await queries.throughput_timeseries(last)
 
         await queries.enqueue(["ep"], [None], [0])
-        service = InsightsService(OldRepository())  # type: ignore[arg-type]
+        service = InsightsService(OldRepository())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         (row,) = await service.throughput_timeseries()
         assert row.count == 1
 

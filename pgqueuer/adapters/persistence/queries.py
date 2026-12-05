@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal, overload
@@ -44,7 +44,7 @@ def is_unique_violation(exc: Exception) -> bool:
 
 
 @contextmanager
-def raising_duplicate_job(dedupe_key: list[str | None]) -> Iterator[None]:
+def raising_duplicate_job(dedupe_key: list[str | None]) -> Generator[None, None, None]:
     try:
         yield
     except Exception as e:
@@ -199,7 +199,7 @@ class Queries:
             )
 
     @asynccontextmanager
-    async def schema_lock(self) -> AsyncIterator[None]:
+    async def schema_lock(self) -> AsyncGenerator[None, None]:
         """Serialize upgrades of this installation against each other.
 
         Session-scoped, since the statements cannot share a transaction, so it

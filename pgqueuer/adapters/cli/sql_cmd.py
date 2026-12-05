@@ -89,19 +89,26 @@ def render_autovac(rollback: bool, settings: qb.DBSettings) -> str:
     )
 
 
+def db_settings(ctx: typer.Context) -> qb.DBSettings:
+    settings: object = ctx.obj.settings
+    if not isinstance(settings, qb.DBSettings):
+        raise TypeError(f"expected DBSettings on the CLI context, got {type(settings).__name__}")
+    return settings
+
+
 def install(
     ctx: typer.Context,
     durability: DurabilityOption = None,
     create_schema: CreateSchemaOption = True,
 ) -> None:
-    settings: qb.DBSettings = ctx.obj.settings
+    settings = db_settings(ctx)
     durability = settings.durability if durability is None else durability
     settings = settings.model_copy(update={"durability": durability})
     typer.echo(schema_ddl.render_install(settings, create_schema=create_schema))
 
 
 def uninstall(ctx: typer.Context) -> None:
-    typer.echo(schema_ddl.render_uninstall(ctx.obj.settings))
+    typer.echo(schema_ddl.render_uninstall(db_settings(ctx)))
 
 
 def upgrade(
@@ -109,7 +116,7 @@ def upgrade(
     durability: DurabilityOption = None,
     widen_id: WidenIdOption = None,
 ) -> None:
-    settings: qb.DBSettings = ctx.obj.settings
+    settings = db_settings(ctx)
     durability = settings.durability if durability is None else durability
     widen_id = settings.widen_id if widen_id is None else widen_id
     settings = settings.model_copy(update={"durability": durability, "widen_id": widen_id})
@@ -120,14 +127,14 @@ def durability(
     ctx: typer.Context,
     durability: DurabilityArgument,
 ) -> None:
-    typer.echo(render_durability(durability, ctx.obj.settings))
+    typer.echo(render_durability(durability, db_settings(ctx)))
 
 
 def autovac(
     ctx: typer.Context,
     rollback: bool = typer.Option(False, help="Reset to defaults instead."),
 ) -> None:
-    typer.echo(render_autovac(rollback, ctx.obj.settings))
+    typer.echo(render_autovac(rollback, db_settings(ctx)))
 
 
 def create_sql_app() -> typer.Typer:

@@ -144,7 +144,7 @@ async def test_tight_entrypoint_does_not_throttle_unlimited_entrypoint(
         dequeue_batches.append(batch_size)
         return await original_dequeue(batch_size=batch_size, **kwargs)
 
-    q.dequeue = recording_dequeue  # type: ignore[assignment]
+    q.dequeue = recording_dequeue  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     async def timer() -> None:
         async with asyncio.timeout(10):

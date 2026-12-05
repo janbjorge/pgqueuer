@@ -9,7 +9,7 @@ import json
 import uuid
 from datetime import timedelta
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 import asyncpg
 import typer
@@ -52,7 +52,7 @@ def parse_plan(raw: object) -> dict[str, object]:
     document: object = json.loads(raw) if isinstance(raw, str) else raw
     if not (isinstance(document, list) and isinstance(document[0], dict)):
         raise TypeError("unexpected EXPLAIN (FORMAT JSON) output")
-    return document[0]
+    return cast("dict[str, object]", document[0])
 
 
 async def rolled_back(conn: asyncpg.Connection, sql: str) -> object:
@@ -109,7 +109,11 @@ async def explain_mode(
     fastest = min(plans, key=lambda plan: number(plan, "Execution Time"))
     root = cell(fastest, "Plan", dict)
     jit = fastest.get("JIT")
-    jit_ms = number(cell(jit, "Timing", dict), "Total") if isinstance(jit, dict) else None
+    jit_ms = (
+        number(cell(cast("dict[str, object]", jit), "Timing", dict), "Total")
+        if isinstance(jit, dict)
+        else None
+    )
     used = [key.removesuffix("_plans") for key in after if after[key] > before[key]]
     return PlanRecord(
         concurrency_limit=limit,

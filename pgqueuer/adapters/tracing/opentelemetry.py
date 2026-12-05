@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -100,7 +100,6 @@ class OpenTelemetryTracing(TracingProtocol):
             return
 
         import opentelemetry.propagate
-        import opentelemetry.semconv.trace
         import opentelemetry.trace
 
         if len(entrypoints) == 1:
@@ -110,14 +109,8 @@ class OpenTelemetryTracing(TracingProtocol):
                 f"send {entrypoint}",
                 kind=opentelemetry.trace.SpanKind.PRODUCER,
             ) as span:
-                span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_SYSTEM,
-                    "pgqueuer",
-                )
-                span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_DESTINATION_NAME,
-                    entrypoint,
-                )
+                span.set_attribute("messaging.system", "pgqueuer")
+                span.set_attribute("messaging.destination.name", entrypoint)
                 span.set_attribute("messaging.operation.name", "send")
                 span.set_attribute("messaging.operation.type", "send")
                 carrier: dict[str, str] = {}
@@ -129,29 +122,17 @@ class OpenTelemetryTracing(TracingProtocol):
                 "send",
                 kind=opentelemetry.trace.SpanKind.CLIENT,
             ) as batch_span:
-                batch_span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_SYSTEM,
-                    "pgqueuer",
-                )
+                batch_span.set_attribute("messaging.system", "pgqueuer")
                 batch_span.set_attribute("messaging.operation.name", "send")
                 batch_span.set_attribute("messaging.operation.type", "send")
-                batch_span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_BATCH_MESSAGE_COUNT,
-                    len(entrypoints),
-                )
+                batch_span.set_attribute("messaging.batch.message_count", len(entrypoints))
                 for entrypoint in entrypoints:
                     with tracer.start_as_current_span(
                         f"create {entrypoint}",
                         kind=opentelemetry.trace.SpanKind.PRODUCER,
                     ) as span:
-                        span.set_attribute(
-                            opentelemetry.semconv.trace.SpanAttributes.MESSAGING_SYSTEM,
-                            "pgqueuer",
-                        )
-                        span.set_attribute(
-                            opentelemetry.semconv.trace.SpanAttributes.MESSAGING_DESTINATION_NAME,
-                            entrypoint,
-                        )
+                        span.set_attribute("messaging.system", "pgqueuer")
+                        span.set_attribute("messaging.destination.name", entrypoint)
                         span.set_attribute("messaging.operation.name", "create")
                         span.set_attribute("messaging.operation.type", "create")
                         carrier = {}
@@ -159,7 +140,7 @@ class OpenTelemetryTracing(TracingProtocol):
                         yield {"otel": carrier}
 
     @asynccontextmanager
-    async def trace_process(self, job: Job) -> AsyncIterator[None]:
+    async def trace_process(self, job: Job) -> AsyncGenerator[None, None]:
         """Run the job inside a ``CONSUMER`` ``process {destination}`` span.
 
         The W3C trace context is extracted from the job headers.
@@ -180,7 +161,6 @@ class OpenTelemetryTracing(TracingProtocol):
 
         import opentelemetry.context
         import opentelemetry.propagate
-        import opentelemetry.semconv.trace
         import opentelemetry.trace
 
         ctx = opentelemetry.propagate.extract(otel_headers)
@@ -191,20 +171,11 @@ class OpenTelemetryTracing(TracingProtocol):
                 f"process {job.entrypoint}",
                 kind=opentelemetry.trace.SpanKind.CONSUMER,
             ) as span:
-                span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_SYSTEM,
-                    "pgqueuer",
-                )
-                span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_DESTINATION_NAME,
-                    job.entrypoint,
-                )
+                span.set_attribute("messaging.system", "pgqueuer")
+                span.set_attribute("messaging.destination.name", job.entrypoint)
                 span.set_attribute("messaging.operation.name", "process")
                 span.set_attribute("messaging.operation.type", "process")
-                span.set_attribute(
-                    opentelemetry.semconv.trace.SpanAttributes.MESSAGING_MESSAGE_ID,
-                    str(job.id),
-                )
+                span.set_attribute("messaging.message.id", str(job.id))
                 # messaging.message.body.size is Opt-In per the OTel spec.
                 # The constant is not yet in the installed semconv package so
                 # we use the string key directly.

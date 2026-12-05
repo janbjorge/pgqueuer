@@ -96,6 +96,7 @@ lint = [
     "import-linter>=2.0",
     "mypy",
     "ruff",
+    "ty==1.2.0",
     "types-croniter",
     "types-tabulate",
     "types-tqdm",
@@ -240,6 +241,27 @@ disallow_any_unimported = true
 [[tool.mypy.overrides]]
 module = "test.*"
 disable_error_code = ["method-assign"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.analysis]
+# Each checker reads only its own suppressions: `# type: ignore[...]` is mypy's, `# ty: ignore[...]` is ty's.
+respect-type-ignore-comments = false
+strict-equality-semantics = true
+strict-generic-narrowing = true
+
+[tool.ty.rules]
+# Opt-in rules from ty's "Stricter checking" guide; mypy strict covers the rest.
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "error"
+redundant-condition-strict = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+unsound-yield = "error"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

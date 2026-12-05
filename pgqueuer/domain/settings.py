@@ -236,8 +236,8 @@ class DBSettings(BaseSettings):
         """Reject ``schema.name``: DDL and catalog lookups need bare names (#1134)."""
         # From QualifiedNames so a new schema-scoped object cannot skip this check.
         for field in (*(f.name for f in dataclasses.fields(QualifiedNames)), "trigger"):
-            name: str = getattr(self, field)
-            if "." in name:
+            name: object = getattr(self, field)
+            if isinstance(name, str) and "." in name:
                 raise ValueError(
                     f"{field} {name!r} contains a schema qualifier; "
                     "set db_schema / PGQUEUER_SCHEMA and use the bare name"

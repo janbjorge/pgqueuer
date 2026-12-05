@@ -96,7 +96,7 @@ async def test_completion_deleted(apgdriver: db.Driver) -> None:
         queue_manager_id: None = None
 
     entries = [(FakeJob(jid), "deleted", None) for jid in jids]
-    await qm.queries.log_jobs(entries)  # type: ignore[arg-type]
+    await qm.queries.log_jobs(entries)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
         waiters = [grp.wait_for(jid) for jid in jids]
@@ -244,7 +244,7 @@ async def test_completion_exit_on_error_cancels_waiters(
             async with CompletionWatcher(queries=queries) as watcher:
                 waiter = watcher.wait_for(jid)
                 raise error
-        return waiter
+        return waiter  # ty: ignore[possibly-unresolved-reference]
 
     task = asyncio.create_task(watch())
     done, _ = await asyncio.wait({task}, timeout=2)

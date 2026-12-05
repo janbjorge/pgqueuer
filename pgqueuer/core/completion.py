@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import chain
-from typing import Self
+from typing import Literal, Self, cast
 
 from pgqueuer.core import listeners, tm
 from pgqueuer.domain import models, types
@@ -96,7 +96,7 @@ class CompletionWatcher:
         self._schedule_refresh_waiters()
         return self
 
-    async def __aexit__(self, exc_type: type[BaseException] | None, *_: object) -> bool:
+    async def __aexit__(self, exc_type: type[BaseException] | None, *_: object) -> Literal[False]:
         if exc_type is not None:
             for waiter in chain.from_iterable(self.waiters.values()):
                 waiter.cancel()
@@ -117,7 +117,7 @@ class CompletionWatcher:
 
     def wait_for(self, jid: types.JobId) -> asyncio.Future[types.JOB_STATUS]:
         """Return a Future that resolves when *jid* reaches a terminal state."""
-        fut: asyncio.Future[types.JOB_STATUS] = asyncio.get_running_loop().create_future()
+        fut = cast("asyncio.Future[types.JOB_STATUS]", asyncio.get_running_loop().create_future())
         self.waiters[jid].append(fut)
         self._schedule_refresh_waiters()
         return fut

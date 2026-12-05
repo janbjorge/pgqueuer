@@ -70,7 +70,7 @@ def test_publish_injects_sentry_headers(transactions: list[dict[str, Any]]) -> N
     assert isinstance(sentry, dict)
     assert set(sentry) == {"sentry-trace", "baggage"}
     # sentry-trace = "{trace_id}-{span_id}-{sampled}"; trace_id is 16 bytes hex.
-    assert len(sentry["sentry-trace"].split("-")[0]) == 32
+    assert len(sentry["sentry-trace"].split("-")[0]) == 32  # ty: ignore[invalid-argument-type, missing-attribute]
 
 
 def test_publish_emits_one_span_per_entrypoint(transactions: list[dict[str, Any]]) -> None:
@@ -86,7 +86,7 @@ async def test_consumer_continues_producer_trace(transactions: list[dict[str, An
     (headers,) = list(tracing.trace_publish(["say_hello"]))
     sentry = headers["sentry"]
     assert isinstance(sentry, dict)
-    publish_trace_id = sentry["sentry-trace"].split("-")[0]
+    publish_trace_id = sentry["sentry-trace"].split("-")[0]  # ty: ignore[invalid-argument-type, missing-attribute]
 
     async with tracing.trace_process(_make_job(headers)):
         pass
