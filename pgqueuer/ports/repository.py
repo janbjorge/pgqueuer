@@ -173,7 +173,12 @@ class QueueRepositoryPort(Protocol):
     ) -> list[tuple[types.JobId, types.JOB_STATUS]]: ...
 
     @property
-    def driver(self) -> Driver: ...
+    def driver(self) -> Driver:
+        """Deprecated. The core reads it only for a repository without ``NotificationListener``.
+
+        The next major release removes it.
+        """
+        ...
 
     async def clear_statistics_log(self, entrypoint: str | list[str] | None = None) -> None: ...
 

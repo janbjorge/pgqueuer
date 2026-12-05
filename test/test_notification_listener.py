@@ -93,6 +93,6 @@ async def test_qm_still_listens_through_the_driver_of_an_old_repository(
 async def test_completion_watcher_listens_through_the_repository(driver: InMemoryDriver) -> None:
     queries = RecordingQueries(driver=driver)
     channel = queries.settings.channel
-    async with CompletionWatcher(driver, queries=queries, refresh_interval=None):
+    async with CompletionWatcher(queries=queries, refresh_interval=None):
         assert queries.calls == [("add", channel)]
     assert queries.calls == [("add", channel), ("remove", channel)]

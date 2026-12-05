@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import Enum, auto
 from itertools import chain
 from typing import Self
 
@@ -13,6 +15,12 @@ from pgqueuer.domain import models, types
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver
 from pgqueuer.ports.repository import NotificationListener
+
+
+class Unset(Enum):
+    """Marks a deprecated argument that the caller left out."""
+
+    TOKEN = auto()
 
 
 @dataclass
@@ -26,14 +34,14 @@ class CompletionWatcher:
 
     Usage example::
 
-        async with CompletionWatcher(driver,
+        async with CompletionWatcher(queries=queries,
                                      refresh_interval=timedelta(seconds=2),
                                      debounce=timedelta(milliseconds=100)) as w:
             status = await w.wait_for(job_id)
             print("final status ->", status)
     """
 
-    driver: Driver
+    driver: Driver | Unset = Unset.TOKEN
     queries: RepositoryPort = field(kw_only=True)
     refresh_interval: timedelta | None = field(
         default_factory=lambda: timedelta(seconds=5),
@@ -77,7 +85,16 @@ class CompletionWatcher:
     listener: NotificationListener = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.listener = listeners.listener_for(self.queries, self.driver)
+        if self.driver is not Unset.TOKEN:
+            warnings.warn(
+                "The driver argument of CompletionWatcher is deprecated. Pass only queries=. "
+                "The next major release removes it.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+        self.listener = listeners.listener_for(
+            self.queries, None if self.driver is Unset.TOKEN else self.driver
+        )
 
     async def __aenter__(self) -> Self:
         if self.refresh_interval is not None:

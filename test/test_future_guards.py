@@ -91,7 +91,7 @@ async def test_completion_waiter_ignores_cancelled_future(apgdriver: db.Driver) 
     jids = await qm.queries.enqueue(["task"], [None], [0])
     await qm.run(mode=QueueExecutionMode.drain)
 
-    async with CompletionWatcher(apgdriver, queries=Queries(apgdriver)) as watcher:
+    async with CompletionWatcher(queries=Queries(apgdriver)) as watcher:
         waiter = watcher.wait_for(jids[0])
         # Cancel the waiter before refresh resolves it.
         waiter.cancel()
