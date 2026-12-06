@@ -9,6 +9,7 @@ Regenerate after an intended change with:
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import uuid
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 
 from pgqueuer.adapters.persistence import qb
+from pgqueuer.adapters.persistence.dequeue import block
 from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
@@ -121,6 +123,13 @@ def test_dequeue_sql_is_cached_per_shape() -> None:
     assert compose(2, 3, builder).sql is compose(2, 3, builder).sql
 
 
+def test_dequeue_template_cache_is_not_part_of_the_builder_value() -> None:
+    builder = pinned_builder()
+    compose(2, 3, builder)
+    assert builder == pinned_builder()
+    assert "dequeue_texts" not in repr(builder)
+
+
 def test_dequeue_args_are_rebound_every_call() -> None:
     # Cached SQL must never share argument objects between calls: a driver
     # (a public Protocol) that mutates args in place must not poison later
@@ -164,3 +173,15 @@ def test_dequeue_rejects_mismatched_concurrency_limits() -> None:
             global_concurrency_limit=None,
             heartbeat_timeout=timedelta(seconds=30),
         )
+
+
+def test_block_measures_the_margin_without_the_elided_line() -> None:
+    # The whitespace an elided clause leaves is shorter than the block's indent;
+    # dedent must ignore it, or every other line ends up under-indented.
+    assert block("\n        SELECT 1\n  \n        FROM jobs\n") == "SELECT 1\nFROM jobs"
+
+
+def test_composed_query_is_immutable() -> None:
+    query = ComposedQuery(sql="SELECT 1", args=())
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        query.sql = "SELECT 2"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
