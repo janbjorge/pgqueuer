@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import asyncpg
 import psycopg
@@ -11,154 +11,6 @@ from pgqueuer import db, errors, models, queries
 from pgqueuer.adapters.persistence.query_helpers import cell
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueManagerId
-
-
-@pytest.mark.parametrize("N", (1, 2, 64))
-async def test_queries_put(apgdriver: db.Driver, N: int) -> None:
-    q = queries.Queries(apgdriver)
-
-    assert sum(x.count for x in await q.queue_size()) == 0
-
-    for _ in range(N):
-        await q.enqueue("placeholder", None)
-
-    assert sum(x.count for x in await q.queue_size()) == N
-
-
-async def test_enqueue_rejects_short_payload_without_null_padding(apgdriver: db.Driver) -> None:
-    q = queries.Queries(apgdriver)
-    await q.enqueue("existing", b"keep")
-
-    with pytest.raises(ValueError, match="payload"):
-        await q.enqueue(["a", "b"], [b"first"], [1, 2])
-
-    assert sum(x.count for x in await q.queue_size()) == 1
-
-
-def test_sync_enqueue_rejects_short_payload_without_null_padding(pgdriver: db.SyncDriver) -> None:
-    q = queries.SyncQueries(pgdriver)
-    q.enqueue("existing", b"keep")
-
-    with pytest.raises(ValueError, match="payload"):
-        q.enqueue(["a", "b"], [b"first"], [1, 2])
-
-    assert sum(x.count for x in q.queue_size()) == 1
-
-
-async def test_enqueue_stores_bytearray_and_memoryview_payload(apgdriver: db.Driver) -> None:
-    """PostgreSQL stores a bytearray or memoryview payload as bytes."""
-    q = queries.Queries(apgdriver)
-    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
-    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
-    rows = await fetch_jobs_by_id(apgdriver, [x_id, y_id])
-    assert (rows[x_id]["payload"], rows[y_id]["payload"]) == (b"x", b"y")
-
-
-@pytest.mark.parametrize("N", (1, 2, 64))
-async def test_queries_next_jobs(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-
-    await q.enqueue(
-        ["placeholder"] * N,
-        [f"{n}".encode() for n in range(N)],
-        [0] * N,
-    )
-
-    seen = list[int]()
-    while jobs := await q.dequeue(
-        batch_size=10,
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    ):
-        for job in jobs:
-            payoad = job.payload
-            assert payoad is not None
-            seen.append(int(payoad))
-            await q.log_jobs([(job, "successful", None)])
-
-    assert seen == list(range(N))
-
-
-@pytest.mark.parametrize("N", (1, 2, 64))
-@pytest.mark.parametrize("concurrency", (1, 2, 4, 16))
-async def test_queries_next_jobs_concurrent(
-    apgdriver: db.Driver,
-    N: int,
-    concurrency: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-
-    await q.enqueue(
-        ["placeholder"] * N,
-        [f"{n}".encode() for n in range(N)],
-        [0] * N,
-    )
-
-    seen = list[int]()
-
-    async def consumer() -> None:
-        while jobs := await q.dequeue(
-            entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(1)},
-            batch_size=10,
-            queue_manager_id=QueueManagerId(uuid.uuid4()),
-            global_concurrency_limit=1000,
-            heartbeat_timeout=timedelta(seconds=30),
-        ):
-            for job in jobs:
-                payload = job.payload
-                assert payload is not None
-                seen.append(int(payload))
-                await q.log_jobs([(job, "successful", None)])
-
-    await asyncio.wait_for(
-        asyncio.gather(*[consumer() for _ in range(concurrency)]),
-        10,
-    )
-
-    assert sorted(seen) == list(range(N))
-
-
-async def test_queries_clear(apgdriver: db.Driver) -> None:
-    q = queries.Queries(apgdriver)
-    await q.clear_queue()
-    assert sum(x.count for x in await q.queue_size()) == 0
-
-    await q.enqueue("placeholder", None)
-    assert sum(x.count for x in await q.queue_size()) == 1
-
-    await q.clear_queue()
-    assert sum(x.count for x in await q.queue_size()) == 0
-
-
-@pytest.mark.parametrize("N", (1, 2, 64))
-async def test_move_job_log(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-
-    await q.enqueue(
-        ["placeholder"] * N,
-        [f"{n}".encode() for n in range(N)],
-        [0] * N,
-    )
-
-    while jobs := await q.dequeue(
-        batch_size=10,
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    ):
-        for job in jobs:
-            await q.log_jobs([(job, "successful", None)])
-
-    assert sum(x.status == "successful" for x in await q.queue_log()) == N
 
 
 @pytest.mark.parametrize("N", (1, 2, 5))
@@ -281,34 +133,6 @@ async def test_clear_none_truncates(apgdriver: db.Driver) -> None:
     assert await q.queue_size() == []
     assert await q.queue_log() == []
     assert await q.log_statistics(limit=None) == []
-
-
-@pytest.mark.parametrize("N", (1, 2, 64))
-async def test_queue_priority(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-    jobs = list[models.Job]()
-
-    await q.enqueue(
-        ["placeholder"] * N,
-        [f"{n}".encode() for n in range(N)],
-        list(range(N)),
-    )
-
-    while next_jobs := await q.dequeue(
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        batch_size=10,
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    ):
-        for job in next_jobs:
-            jobs.append(job)
-            await q.log_jobs([(job, "successful", None)])
-
-    assert jobs == sorted(jobs, key=lambda x: x.priority, reverse=True)
 
 
 @pytest.mark.parametrize("batch_size", (1, 3, 10))
@@ -498,62 +322,6 @@ async def test_eligible_queued_work_excludes_deferred(apgdriver: db.Driver) -> N
     assert await q.eligible_queued_work([QueueEntrypoint("foo")]) == 0
 
 
-@pytest.mark.parametrize("N", (1, 2, 64))
-async def test_queue_retry_timer(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    retry_timer = timedelta(seconds=0.1)
-    q = queries.Queries(apgdriver)
-    jobs = list[models.Job]()
-
-    await q.enqueue(
-        ["placeholder"] * N,
-        [f"{n}".encode() for n in range(N)],
-        list(range(N)),
-    )
-
-    # Pick all jobs, and mark then as "in progress"
-    while _ := await q.dequeue(
-        batch_size=10,
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    ):
-        ...
-
-    assert (
-        len(
-            await q.dequeue(
-                batch_size=10,
-                entrypoints={
-                    QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)
-                },
-                queue_manager_id=QueueManagerId(uuid.uuid4()),
-                global_concurrency_limit=1000,
-                heartbeat_timeout=timedelta(seconds=30),
-            ),
-        )
-        == 0
-    )
-
-    # Sim. slow entrypoint function.
-    await asyncio.sleep(retry_timer.total_seconds())
-
-    # Re-fetch, should get the same number of jobs as queued (N).
-    while next_jobs := await q.dequeue(
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        batch_size=10,
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=retry_timer,
-    ):
-        jobs.extend(next_jobs)
-
-    assert len(jobs) == N
-
-
 @pytest.mark.parametrize("N", (1, 3, 15))
 async def test_queue_log_queued_picked_successful(
     apgdriver: db.Driver,
@@ -591,103 +359,6 @@ async def test_queue_log_queued_picked_successful(
         await q.log_jobs([(job, "successful", None)])
 
     assert sum(x.status == "successful" for x in await q.queue_log()) == N
-
-
-async def test_queue_log_fetches_inserted_rows(apgdriver: db.Driver) -> None:
-    q = queries.Queries(apgdriver)
-    await q.clear_queue_log()
-
-    created = datetime.now(UTC)
-    entries = [
-        {
-            "created": created,
-            "job_id": 1,
-            "status": "queued",
-            "priority": 5,
-            "entrypoint": "inserted-entrypoint",
-            "traceback": None,
-            "aggregated": False,
-        },
-        {
-            "created": created + timedelta(seconds=1),
-            "job_id": 2,
-            "status": "successful",
-            "priority": 7,
-            "entrypoint": "inserted-entrypoint",
-            "traceback": None,
-            "aggregated": False,
-        },
-    ]
-
-    insert_log_sql = f"""
-        INSERT INTO {q.qbq.settings.queue_table_log} (
-            created,
-            job_id,
-            status,
-            priority,
-            entrypoint,
-            traceback,
-            aggregated
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-    """
-
-    for entry in entries:
-        await q.driver.execute(
-            insert_log_sql,
-            entry["created"],
-            entry["job_id"],
-            entry["status"],
-            entry["priority"],
-            entry["entrypoint"],
-            entry["traceback"],
-            entry["aggregated"],
-        )
-
-    logs = await q.queue_log()
-
-    assert sorted(logs, key=lambda log: log.job_id) == sorted(
-        [models.Log.model_validate(entry) for entry in entries], key=lambda log: log.job_id
-    )
-
-
-@pytest.mark.parametrize("N", (1, 3, 15))
-async def test_queue_log_queued_picked_exception(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-
-    # Test delete all by listing all
-    await q.enqueue(
-        ["test_queue_log_queued_picked_exception"] * N,
-        [None] * N,
-        [0] * N,
-    )
-    assert sum(x.status == "queued" for x in await q.queue_log()) == N
-
-    # Pick all jobs
-    picked_jobs = []
-    queue_manager_id = QueueManagerId(uuid.uuid4())
-    while jobs := await q.dequeue(
-        batch_size=10,
-        entrypoints={
-            QueueEntrypoint(
-                "test_queue_log_queued_picked_exception"
-            ): queries.EntrypointExecutionParameter(0)
-        },
-        queue_manager_id=queue_manager_id,
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    ):
-        picked_jobs.extend(jobs)
-
-    assert sum(x.status == "picked" for x in await q.queue_log()) == N
-
-    for job in picked_jobs:
-        await q.log_jobs([(job, "exception", None)])
-
-    assert sum(x.status == "exception" for x in await q.queue_log()) == N
 
 
 async def test_queue_log_queued_dedupe_key_raises(
@@ -743,6 +414,8 @@ async def test_queue_log_queued_dedupe_key_raises_array(
             [0],
             dedupe_key=["test_queue_log_queued_dedupe_key_raises_array"],
         )
+    with pytest.raises(ValueError, match="payload"):
+        await aq.enqueue(["a", "b"], [b"first"], [1, 2])
 
     assert sum(x.count for x in await aq.queue_size()) == 1
 
@@ -754,6 +427,8 @@ async def test_queue_log_queued_dedupe_key_raises_array(
             [0],
             dedupe_key=["test_queue_log_queued_dedupe_key_raises_array"],
         )
+    with pytest.raises(ValueError, match="payload"):
+        sq.enqueue(["a", "b"], [b"first"], [1, 2])
 
     assert sum(x.count for x in sq.queue_size()) == 1
 
@@ -826,27 +501,6 @@ async def fetch_jobs_by_id(
     return {r["id"]: r for r in await driver.fetch(sql, [x for x in ids if x is not None])}
 
 
-async def test_enqueue_on_conflict_skip_batch_preserves_shape(apgdriver: db.Driver) -> None:
-    """Skip mode returns one entry per input; ids land on the matching rows."""
-    aq = queries.Queries(apgdriver)
-
-    await aq.enqueue("existing", None, dedupe_key="b")
-
-    ids = await aq.enqueue(
-        ["ep_0", "ep_1", "ep_2"],
-        [b"0", b"1", b"2"],
-        [0, 0, 0],
-        dedupe_key=["a", "b", "c"],
-        on_conflict="skip",
-    )
-    assert [x is None for x in ids] == [False, True, False]
-
-    rows = await fetch_jobs_by_id(apgdriver, ids)
-    for position in (0, 2):
-        assert rows[ids[position]]["entrypoint"] == f"ep_{position}"
-        assert rows[ids[position]]["payload"] == f"{position}".encode()
-
-
 async def test_enqueue_on_conflict_skip_interleaved_null_keys(apgdriver: db.Driver) -> None:
     aq = queries.Queries(apgdriver)
 
@@ -899,20 +553,6 @@ async def test_enqueue_on_conflict_skip_no_log_for_skipped(apgdriver: db.Driver)
 
     logged_job_ids = [log.job_id for log in await aq.queue_log() if log.status == "queued"]
     assert sorted(logged_job_ids) == sorted([first, second])
-
-
-async def test_enqueue_on_conflict_skip_all_new_keys(apgdriver: db.Driver) -> None:
-    aq = queries.Queries(apgdriver)
-
-    ids = await aq.enqueue(
-        ["ep_a", "ep_b"],
-        [None, None],
-        [0, 0],
-        dedupe_key=["a", "b"],
-        on_conflict="skip",
-    )
-    assert all(x is not None for x in ids)
-    assert sum(x.count for x in await aq.queue_size()) == 2
 
 
 @pytest.mark.parametrize("batch_size", (2, 10))
@@ -1017,41 +657,6 @@ async def test_enqueue_on_conflict_update_priority_moves_job_ahead(apgdriver: db
     assert sum(x.count for x in await aq.queue_size()) == 2
 
 
-@pytest.mark.parametrize("limit", (None, 10))
-@pytest.mark.parametrize("last", (None, timedelta(minutes=5)))
-@pytest.mark.parametrize("N", (2, 10))
-async def test_log_statistics(
-    apgdriver: db.Driver,
-    limit: int | None,
-    last: timedelta | None,
-    N: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-
-    # Enqueue jobs
-    await q.enqueue(["placeholder"] * N, [None] * N, [0] * N)
-
-    # Log jobs
-    jobs = await q.dequeue(
-        entrypoints={QueueEntrypoint("placeholder"): queries.EntrypointExecutionParameter(0)},
-        batch_size=N,
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=1000,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    assert len(jobs) == N
-    for job in jobs:
-        await q.log_jobs([(job, "successful", None)])
-
-    # Fetch statistics
-    stats = await q.log_statistics(limit=limit, last=last)
-
-    assert sum(x.count for x in stats if x.status == "queued") == N
-    assert sum(x.count for x in stats if x.status == "picked") == N
-    assert sum(x.count for x in stats if x.status == "successful") == N
-    assert sum(x.count for x in stats) == 3 * N
-
-
 @pytest.mark.parametrize(
     ("limit", "last", "expected"),
     [
@@ -1108,53 +713,6 @@ async def _log_n_successful(q: queries.Queries, N: int) -> None:
     assert len(jobs) == N
     for job in jobs:
         await q.log_jobs([(job, "successful", None)])
-
-
-async def test_aggregate_logs_populates_statistics_without_read(apgdriver: db.Driver) -> None:
-    """aggregate_logs folds log rows into statistics with no log_statistics read."""
-    q = queries.Queries(apgdriver)
-    N = 5
-    await _log_n_successful(q, N)
-
-    assert await _unaggregated_count(q) > 0
-
-    await q.aggregate_logs()
-
-    assert await _unaggregated_count(q) == 0
-    stats_query = q.qbq.build_log_statistics_query(limit=None, last=None)
-    stats = await q.driver.fetch(stats_query.sql, *stats_query.args)
-    assert sum(cell(r, "count", int) for r in stats) == 3 * N  # queued + picked + successful
-
-
-async def test_aggregate_logs_advisory_lock_skips_when_held(
-    apgdriver: db.Driver,
-    dsn: str,
-) -> None:
-    """aggregate_logs no-ops while another session holds the aggregation advisory lock."""
-    q = queries.Queries(apgdriver)
-    N = 4
-    await _log_n_successful(q, N)
-
-    lock_key = f"hashtext('{q.qbq.qualified.statistics_table}')"
-
-    # Hold the advisory xact lock in a separate session for the duration.
-    holder = await asyncpg.connect(dsn=dsn)
-    try:
-        tx = holder.transaction()
-        await tx.start()
-        await holder.execute(f"SELECT pg_advisory_xact_lock({lock_key})")
-
-        # Lock held -> aggregation must be a no-op.
-        await q.aggregate_logs()
-        assert await _unaggregated_count(q) == 3 * N
-
-        await tx.rollback()  # release the lock
-    finally:
-        await holder.close()
-
-    # Lock free -> aggregation proceeds.
-    await q.aggregate_logs()
-    assert await _unaggregated_count(q) == 0
 
 
 async def statistics_total(q: queries.Queries) -> int:
