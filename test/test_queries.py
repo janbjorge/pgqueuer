@@ -13,6 +13,15 @@ from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueManagerId
 
 
+async def test_enqueue_stores_bytearray_and_memoryview_payload(apgdriver: db.Driver) -> None:
+    """PostgreSQL stores a bytearray or memoryview payload as bytes."""
+    q = queries.Queries(apgdriver)
+    [x_id] = await q.enqueue("ep", bytearray(b"x"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
+    [y_id] = await q.enqueue("ep", memoryview(b"y"))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]
+    rows = await fetch_jobs_by_id(apgdriver, [x_id, y_id])
+    assert (rows[x_id]["payload"], rows[y_id]["payload"]) == (b"x", b"y")
+
+
 @pytest.mark.parametrize("N", (1, 2, 5))
 async def test_clear_queue(
     apgdriver: db.Driver,
