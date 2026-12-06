@@ -11,7 +11,9 @@ from pgqueuer.adapters.persistence import sqlstate
 from pgqueuer.adapters.persistence.queries import (
     Queries,
     lost_capacity_slot_race,
+    raising_duplicate_job,
 )
+from pgqueuer.domain.errors import DuplicateJobError
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.models import Job
@@ -101,6 +103,14 @@ async def test_dequeue_reraises_unrelated_unique_violation() -> None:
         await dequeue_jobs(FetchBoom(PsycopgNamedUnique(other_index())))
     with pytest.raises(asyncpg.UniqueViolationError):
         await dequeue_jobs(FetchBoom(asyncpg.UniqueViolationError()))
+
+
+def test_raising_duplicate_job_translates_unique_violation() -> None:
+    exc = asyncpg.UniqueViolationError()
+    with pytest.raises(DuplicateJobError) as raised, raising_duplicate_job(["k"]):
+        raise exc
+    assert raised.value.dedupe_key == ["k"]
+    assert raised.value.__cause__ is exc
 
 
 async def enqueue_job(driver: object) -> object:
