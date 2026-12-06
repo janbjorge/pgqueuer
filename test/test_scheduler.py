@@ -572,3 +572,15 @@ async def test_schedule_context_resources_via_scheduler(
 
     assert len(received_resources) >= 1
     assert received_resources[0] == {"shared_key": "shared_value"}
+
+
+async def test_schedule_context_default_empty_resources() -> None:
+    """ScheduleContext defaults to an empty dict when no resources are provided."""
+    context = ScheduleContext()
+    assert context.resources == {}
+
+
+async def test_scheduler_resources_default_empty() -> None:
+    """SchedulerManager.resources defaults to an empty dict."""
+    sm = SchedulerManager(Mock())
+    assert sm.resources == {}
