@@ -264,6 +264,22 @@ async def test_dequeue_immediate_jobs_pass_a_deferred_head(queries: InMemoryQuer
     assert job.id == later
 
 
+async def test_dequeue_concurrency_limit(queries: InMemoryQueries) -> None:
+    await queries.enqueue(
+        ["ep", "ep", "ep"],
+        [None, None, None],
+        [0, 0, 0],
+    )
+    qm_id = QueueManagerId(uuid.uuid4())
+    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(2)}
+
+    jobs = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
+    assert len(jobs) == 2
+
+    jobs2 = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
+    assert len(jobs2) == 0
+
+
 async def test_dequeue_global_concurrency_limit(queries: InMemoryQueries) -> None:
     await queries.enqueue(
         ["ep", "ep", "ep"],
