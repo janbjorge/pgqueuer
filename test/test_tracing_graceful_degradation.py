@@ -67,3 +67,13 @@ async def test_logfire_process_yields_without_sdk(monkeypatch: pytest.MonkeyPatc
     async with LogfireTracing().trace_process(_make_job({"logfire": {"traceparent": "x"}})):
         ran = True
     assert ran
+
+
+def test_sentry_check_keeps_its_result_until_cache_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """has_sentry() keeps its first result until cache_clear()."""
+    pytest.importorskip("sentry_sdk")
+    assert has_sentry()
+    monkeypatch.setitem(sys.modules, "sentry_sdk", None)
+    assert has_sentry()
+    has_sentry.cache_clear()
+    assert not has_sentry()

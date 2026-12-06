@@ -19,6 +19,12 @@ from pgqueuer.domain.types import Channel
 
 
 @pytest.mark.usefixtures("clean_connection_env")
+def test_statistics_table_status_type_removed() -> None:
+    """statistics_table_status_type was removed in v0.27.0."""
+    assert "statistics_table_status_type" not in DBSettings.model_fields
+
+
+@pytest.mark.usefixtures("clean_connection_env")
 def test_prefix_applies_to_all_object_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """PGQUEUER_PREFIX is read at instantiation, not import time."""
     monkeypatch.setenv("PGQUEUER_PREFIX", "acme_")
@@ -104,6 +110,12 @@ def test_qualified_names_without_schema_are_bare() -> None:
     assert settings.qualified.queue_table == settings.queue_table
     assert settings.schema_expr == "current_schema()"
     assert settings.qualify("anything") == "anything"
+
+
+@pytest.mark.usefixtures("clean_connection_env")
+def test_qualified_is_cached() -> None:
+    settings = DBSettings(db_schema="billing")
+    assert settings.qualified is settings.qualified
 
 
 @pytest.mark.usefixtures("clean_connection_env")
