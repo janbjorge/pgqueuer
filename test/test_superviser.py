@@ -418,3 +418,8 @@ async def test_second_sigint_raises_keyboard_interrupt() -> None:
         await asyncio.wait_for(shutdown.wait(), timeout=1)
         with pytest.raises(KeyboardInterrupt):
             os.kill(os.getpid(), signal.SIGINT)
+
+
+async def test_listener_healthy_raises_on_timeout(queue_manager: QueueManager) -> None:
+    with pytest.raises(FailingListenerError):
+        await queue_manager.listener_healthy(timedelta(seconds=0))
