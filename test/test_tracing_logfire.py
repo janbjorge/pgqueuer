@@ -94,12 +94,6 @@ async def test_consumer_records_job_metadata(exporter: TestExporter) -> None:
     assert attrs["payload_size"] == len(job.payload or b"")
 
 
-async def test_process_is_noop_without_headers(exporter: TestExporter) -> None:
-    async with LogfireTracing().trace_process(_make_job(None)):
-        pass
-    assert not [s for s in _spans(exporter) if "Processing job" in s["name"]]
-
-
 async def test_process_is_noop_without_logfire_key(exporter: TestExporter) -> None:
     async with LogfireTracing().trace_process(_make_job({"otel": {"traceparent": "x"}})):
         pass

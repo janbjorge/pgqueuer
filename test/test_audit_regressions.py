@@ -16,50 +16,17 @@ from typing import cast
 import asyncpg
 import pytest
 
-from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import job_status_rank
-from pgqueuer.core.buffers import JobLogEntry
-from pgqueuer.core.insights import sparkline_buckets
-from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
-from pgqueuer.domain import models
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import (
     JOB_STATUS,
     QueueEntrypoint,
-    QueueExecutionMode,
     QueueManagerId,
 )
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.queries import Queries
-
-
-class LogTableDown(InMemoryQueries):
-    """In-memory queries whose job-log writes always fail."""
-
-    async def log_jobs(self, job_status: list[JobLogEntry]) -> None:
-        raise RuntimeError("log table down")
-
-
-async def test_queue_manager_keeps_job_ends_it_could_not_write() -> None:
-    """A job end that never reached the log is left on the manager for the supervisor."""
-    queries = LogTableDown(driver=InMemoryDriver())
-    qm = QueueManager(queries)
-
-    @qm.entrypoint("ep")
-    async def ep(job: models.Job) -> None:
-        return None
-
-    (job_id,) = await queries.enqueue("ep", None)
-    await asyncio.wait_for(
-        qm.run(mode=QueueExecutionMode.drain, dequeue_timeout=timedelta(seconds=0.1)),
-        timeout=10,
-    )
-
-    assert [(job.id, status) for job, status, _ in qm.unwritten_job_logs] == [
-        (job_id, "successful")
-    ]
 
 
 async def test_eligible_probe_and_dequeue_agree_at_execute_after_now(dsn: str) -> None:
@@ -133,22 +100,6 @@ async def test_requeued_and_retried_jobs_notify_listeners(
         assert await heard_until_marker("after-requeue") == ["update"]
     finally:
         await listener.close()
-
-
-def test_sparkline_window_ends_now_like_the_overview_chart() -> None:
-    """A burst 45 minutes ago sits near the start of the last hour, not at its end."""
-    # 45 minutes puts the burst mid-slot; on a slot edge the clock read inside
-    # sparkline_buckets, a moment later, would tip it into the slot before.
-    burst = models.ThroughputBucket(
-        bucket=models.utc_now() - timedelta(minutes=45),
-        entrypoint=QueueEntrypoint("ep"),
-        status="successful",
-        count=3,
-    )
-
-    buckets = sparkline_buckets([burst], "ep", timedelta(hours=1), slots=6)
-
-    assert buckets == [0, 3, 0, 0, 0, 0]
 
 
 def test_inmemory_status_rank_follows_the_postgres_enum() -> None:

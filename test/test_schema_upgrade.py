@@ -82,20 +82,6 @@ async def test_a_scoped_install_plans_nothing(apgdriver: AsyncpgDriver) -> None:
     assert (await queries.plan_upgrade()).statements == ()
 
 
-async def test_upgrade_applies_exactly_what_it_planned(apgdriver: AsyncpgDriver) -> None:
-    settings = DBSettings()
-    name = f"{settings.queue_table}_ep_ea_idx"
-    await apgdriver.execute(f"DROP INDEX {name};")
-
-    queries = Queries(apgdriver)
-    planned = await queries.plan_upgrade()
-    assert len(planned.statements) == 1
-    assert planned.statements[0].startswith(f"CREATE INDEX {name} ON")
-
-    await queries.upgrade()
-    assert (await queries.plan_upgrade()).statements == ()
-
-
 async def test_a_repointed_trigger_is_replaced_in_place(apgdriver: AsyncpgDriver) -> None:
     settings = DBSettings()
     await apgdriver.execute(

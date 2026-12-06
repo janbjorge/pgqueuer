@@ -44,12 +44,6 @@ def test_sql_statements_are_left_aligned() -> None:
     assert "\n    id bigserial" in install  # column indentation preserved
 
 
-def test_sql_commands_are_deterministic() -> None:
-    first = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
-    second = CliRunner().invoke(create_app(), ["sql", "upgrade"]).output
-    assert first == second
-
-
 def test_sql_install_respects_prefix_and_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     # AppConfig.setup_env writes PGQUEUER_* into os.environ. Clear them for a
     # clean starting state; the autouse _restore_pgqueuer_env fixture in

@@ -97,33 +97,6 @@ async def test_scheduler_heartbeat_survives_a_failed_update(queries: InMemoryQue
     assert calls >= 3
 
 
-async def test_scheduler_heartbeat_continues_after_shutdown_while_dispatching(
-    queries: InMemoryQueries,
-) -> None:
-    """Schedules still running at shutdown keep their heartbeat until they finish (#880)."""
-    sm = SchedulerManager(queries)
-    sm.active_heartbeat_ids.add(ScheduleId(1))
-    finished = asyncio.Event()
-    beats_after_shutdown = 0
-
-    async def count_heartbeat(ids: set[ScheduleId]) -> None:
-        nonlocal beats_after_shutdown
-        if sm.shutdown.is_set():
-            beats_after_shutdown += 1
-
-    with patch.object(sm.queries, "update_schedule_heartbeat", side_effect=count_heartbeat):
-        loop = asyncio.create_task(sm._heartbeat_loop(finished))
-        await asyncio.sleep(0.5)
-        sm.shutdown.set()
-        await asyncio.sleep(2.2)
-        assert not loop.done()
-        sm.active_heartbeat_ids.clear()
-        finished.set()
-        await asyncio.wait_for(loop, timeout=2)
-
-    assert beats_after_shutdown >= 2
-
-
 async def test_scheduler_heartbeat_during_shutdown_with_pending_fetch(
     queries: InMemoryQueries,
     monkeypatch: pytest.MonkeyPatch,

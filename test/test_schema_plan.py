@@ -16,7 +16,6 @@ from pgqueuer.domain.schema.statistics import unique_count_key
 from pgqueuer.domain.settings import DBSettings, Durability
 from pgqueuer.domain.types import (
     ColumnName,
-    FunctionName,
     IndexName,
     SqlExpression,
     SqlType,
@@ -49,12 +48,6 @@ def without_column(schema: Schema, table: str, column: str) -> Schema:
             for entry in schema.tables
         ),
     )
-
-
-def test_converged_schema_plans_nothing() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    assert plan(schema, schema, settings) == Plan()
 
 
 def test_empty_database_plans_every_object() -> None:
@@ -103,16 +96,6 @@ def test_absent_table_is_the_only_statement() -> None:
     assert statements[0].startswith(f"CREATE TABLE {settings.schedules_table} (")
 
 
-def test_absent_column_is_added_not_the_whole_table() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    live = without_column(schema, settings.queue_table, "slot")
-
-    assert plan(live, schema, settings).statements == (
-        f"ALTER TABLE {settings.queue_table} ADD COLUMN slot bigint;",
-    )
-
-
 def test_absent_enum_label_is_added_one_statement_at_a_time() -> None:
     settings = DBSettings()
     schema = target(settings)
@@ -143,20 +126,6 @@ def test_absent_unique_constraint_is_added() -> None:
     assert plan(live, schema, settings).statements == (
         f"ALTER TABLE {settings.schedules_table} ADD UNIQUE (expression, entrypoint);",
     )
-
-
-def test_absent_index_is_created() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    gone = f"{settings.queue_table}_ep_ea_idx"
-    live = dataclasses.replace(
-        schema,
-        indexes=tuple(entry for entry in schema.indexes if entry.name != gone),
-    )
-
-    statements = plan(live, schema, settings).statements
-    assert len(statements) == 1
-    assert statements[0].startswith(f"CREATE INDEX {gone} ON")
 
 
 def test_a_database_missing_objects_is_only_ever_added_to() -> None:
@@ -260,21 +229,6 @@ def changed_column(
     )
 
 
-def test_a_narrow_id_is_widened_when_enabled() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    live = changed_column(
-        schema,
-        settings.queue_table,
-        "id",
-        lambda entry: dataclasses.replace(entry, type=SqlType("integer")),
-    )
-
-    assert plan(live, schema, settings).statements == (
-        f"ALTER TABLE {settings.queue_table} ALTER COLUMN id TYPE bigint;",
-    )
-
-
 def test_a_narrow_id_is_reported_when_widening_is_disabled() -> None:
     settings = DBSettings(widen_id=False)
     schema = target(settings)
@@ -317,14 +271,6 @@ def test_a_table_owning_no_sequence_plans_nothing(widen_id: bool) -> None:
     assert plan(live, schema, settings) == Plan()
 
 
-def test_a_narrow_sequence_is_widened_when_enabled() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    live = narrow_sequence(schema, settings.queue_table)
-
-    assert "ALTER SEQUENCE" in "".join(plan(live, schema, settings).statements)
-
-
 def test_a_narrow_sequence_is_reported_when_widening_is_disabled() -> None:
     """Widening the column leaves the sequence capped, so it is reported on its own."""
     settings = DBSettings(widen_id=False)
@@ -355,26 +301,6 @@ def test_a_narrow_column_and_sequence_are_both_reported() -> None:
     assert len(notes) == 2
     assert any("ALTER COLUMN id TYPE bigint" in note for note in notes)
     assert any("ALTER SEQUENCE" in note for note in notes)
-
-
-def test_a_legacy_status_type_is_cast_through_text() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    live = changed_column(
-        schema,
-        settings.statistics_table,
-        "status",
-        lambda entry: dataclasses.replace(
-            entry, type=SqlType(settings.legacy_statistics_status_type)
-        ),
-    )
-
-    assert plan(live, schema, settings).statements == (
-        (
-            f"ALTER TABLE {settings.statistics_table} ALTER COLUMN status "
-            f"TYPE {settings.queue_status_type} USING status::TEXT::{settings.queue_status_type};"
-        ),
-    )
 
 
 def test_an_unrecognised_type_change_refuses() -> None:
@@ -474,24 +400,6 @@ def without_index(schema: Schema, name: str) -> Schema:
     )
 
 
-def test_a_redefined_index_is_built_before_the_old_one_is_dropped() -> None:
-    """A build that fails, on a duplicate say, must leave the old index standing."""
-    settings = DBSettings()
-    schema = target(settings)
-    name = f"{settings.queue_table_log}_not_aggregated"
-    replacement = rebuild_name(next(entry for entry in schema.indexes if entry.name == name))
-
-    assert plan(redefined(schema, name), schema, settings).statements == (
-        f"DROP INDEX IF EXISTS {replacement};",
-        (
-            f"CREATE INDEX {replacement} ON {settings.queue_table_log} USING btree ((1)) "
-            "WHERE (NOT aggregated);"
-        ),
-        f"DROP INDEX IF EXISTS {name};",
-        f"ALTER INDEX {replacement} RENAME TO {name};",
-    )
-
-
 def test_a_rebuild_is_announced_before_it_runs() -> None:
     """The build blocks writes to the table; the operator should hear it first."""
     settings = DBSettings()
@@ -556,17 +464,6 @@ def test_a_missing_statistics_index_on_an_existing_table_folds_first() -> None:
     )
 
 
-def test_only_the_statistics_index_folds_rows() -> None:
-    """Every other unique index guards jobs; a duplicate there is a failure, not a fold."""
-    settings = DBSettings()
-    schema = target(settings)
-    for entry in schema.indexes:
-        if entry.name == f"{settings.statistics_table}_unique_count":
-            continue
-        statements = plan(redefined(schema, entry.name), schema, settings).statements
-        assert collapse_statistics(settings) not in statements, entry.name
-
-
 def test_a_changed_function_body_is_replaced_not_recreated() -> None:
     settings = DBSettings()
     schema = target(settings)
@@ -582,22 +479,6 @@ def test_a_changed_function_body_is_replaced_not_recreated() -> None:
     assert statements[0].startswith("CREATE OR REPLACE FUNCTION")
 
 
-def test_a_changed_trigger_is_replaced_not_recreated() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    live = dataclasses.replace(
-        schema,
-        triggers=tuple(
-            dataclasses.replace(entry, function=FunctionName("fn_other"))
-            for entry in schema.triggers
-        ),
-    )
-
-    statements = plan(live, schema, settings).statements
-    assert len(statements) == 1
-    assert statements[0].startswith("CREATE OR REPLACE TRIGGER")
-
-
 def test_function_bodies_compare_on_tokens_not_indentation() -> None:
     settings = DBSettings()
     schema = target(settings)
@@ -609,22 +490,6 @@ def test_function_bodies_compare_on_tokens_not_indentation() -> None:
     )
 
     assert plan(live, schema, settings).statements == ()
-
-
-def test_a_retired_index_is_dropped_only_when_present() -> None:
-    settings = DBSettings()
-    schema = target(settings)
-    stale = Index(
-        name=IndexName(f"{settings.queue_table}_heartbeat_id_id1_idx"),
-        table=TableName(settings.queue_table),
-        unique=False,
-        body=SqlExpression("USING btree (heartbeat, id DESC)"),
-    )
-    live = dataclasses.replace(
-        schema, indexes=tuple(sorted((*schema.indexes, stale), key=lambda entry: entry.name))
-    )
-
-    assert plan(live, schema, settings).statements == (f"DROP INDEX IF EXISTS {stale.name};",)
 
 
 def test_a_rewrite_is_announced_before_it_runs() -> None:

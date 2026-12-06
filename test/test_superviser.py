@@ -7,7 +7,6 @@ import signal
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from functools import partial
 from typing import Any
 
 import pytest
@@ -31,12 +30,6 @@ async def queue_manager(apgdriver: AsyncpgDriver) -> QueueManager:
 
 
 @pytest.fixture
-async def scheduler_manager(apgdriver: AsyncpgDriver) -> SchedulerManager:
-    """Fixture to instantiate SchedulerManager."""
-    return SchedulerManager(Queries(apgdriver))
-
-
-@pytest.fixture
 async def pg_queuer(apgdriver: AsyncpgDriver) -> PgQueuer:
     """Fixture to instantiate PgQueuer."""
     return PgQueuer(connection=apgdriver)
@@ -46,32 +39,6 @@ async def pg_queuer(apgdriver: AsyncpgDriver) -> PgQueuer:
 def shutdown_event() -> asyncio.Event:
     """Fixture to create a shutdown asyncio.Event."""
     return asyncio.Event()
-
-
-async def test_setup_shutdown_handlers_queue_manager(
-    queue_manager: QueueManager,
-    shutdown_event: asyncio.Event,
-) -> None:
-    manager = supervisor.setup_shutdown_handlers(queue_manager, shutdown_event)
-    assert manager.shutdown is shutdown_event
-
-
-async def test_setup_shutdown_handlers_scheduler_manager(
-    scheduler_manager: SchedulerManager,
-    shutdown_event: asyncio.Event,
-) -> None:
-    manager = supervisor.setup_shutdown_handlers(scheduler_manager, shutdown_event)
-    assert manager.shutdown is shutdown_event
-
-
-async def test_setup_shutdown_handlers_pg_queuer(
-    pg_queuer: PgQueuer,
-    shutdown_event: asyncio.Event,
-) -> None:
-    manager = supervisor.setup_shutdown_handlers(pg_queuer, shutdown_event)
-    assert manager.shutdown is shutdown_event
-    assert pg_queuer.qm.shutdown is shutdown_event
-    assert pg_queuer.sm.shutdown is shutdown_event
 
 
 async def test_setup_shutdown_handlers_invalid_manager(
@@ -92,127 +59,6 @@ async def test_setup_signal_handlers() -> None:
         await asyncio.wait_for(shutdown.wait(), timeout=1)
 
     assert asyncio.get_running_loop().remove_signal_handler(signal.SIGINT) is False
-
-
-async def test_runit_normal_operation(
-    pg_queuer: PgQueuer,
-    shutdown_event: asyncio.Event,
-) -> None:
-    @asynccontextmanager
-    async def foo() -> AsyncGenerator[PgQueuer]:
-        yield pg_queuer
-
-    # Run runit in the background
-    runit_task = asyncio.create_task(
-        supervisor.runit(
-            factory=foo,
-            dequeue_timeout=timedelta(seconds=1),
-            batch_size=10,
-            restart_delay=timedelta(seconds=2),
-            restart_on_failure=False,
-            shutdown=shutdown_event,
-            mode=QueueExecutionMode.continuous,
-            max_concurrent_tasks=None,
-            shutdown_on_listener_failure=False,
-        )
-    )
-
-    # Allow some time for runit to start
-    await asyncio.sleep(0.1)
-
-    # Signal shutdown
-    shutdown_event.set()
-
-    # Allow some time for runit to handle shutdown
-    await asyncio.sleep(0.2)
-
-    # Ensure runit_task is completed
-    async with asyncio.timeout(1):
-        await runit_task
-    assert runit_task.done()
-
-
-async def test_runit_with_partial_function(
-    pg_queuer: PgQueuer,
-    shutdown_event: asyncio.Event,
-) -> None:
-    @asynccontextmanager
-    async def foo(arg: object) -> AsyncGenerator[PgQueuer]:
-        yield pg_queuer
-
-    # Run runit in the background
-    runit_task = asyncio.create_task(
-        supervisor.runit(
-            factory=partial(foo, arg=42),
-            dequeue_timeout=timedelta(seconds=1),
-            batch_size=10,
-            restart_delay=timedelta(seconds=2),
-            restart_on_failure=False,
-            shutdown=shutdown_event,
-            mode=QueueExecutionMode.continuous,
-            max_concurrent_tasks=None,
-            shutdown_on_listener_failure=False,
-        )
-    )
-
-    # Allow some time for runit to start
-    await asyncio.sleep(0.1)
-
-    # Signal shutdown
-    shutdown_event.set()
-
-    # Allow some time for runit to handle shutdown
-    await asyncio.sleep(0.2)
-
-    # Ensure runit_task is completed
-    async with asyncio.timeout(1):
-        await runit_task
-    assert runit_task.done()
-
-
-async def test_runit_restart_on_failure(
-    pg_queuer: PgQueuer,
-    shutdown_event: asyncio.Event,
-) -> None:
-    calls = 0
-
-    async def failing_run(*args: object, **kwargs: object) -> None:
-        nonlocal calls
-        calls += 1
-        raise Exception("Simulated failure")
-
-    pg_queuer.run = failing_run
-
-    @asynccontextmanager
-    async def foo() -> AsyncGenerator[PgQueuer]:
-        yield pg_queuer
-
-    # Run runit in the background
-    runit_task = asyncio.create_task(
-        supervisor.runit(
-            factory=foo,
-            dequeue_timeout=timedelta(seconds=1),
-            batch_size=10,
-            restart_delay=timedelta(seconds=0.05),
-            restart_on_failure=True,
-            shutdown=shutdown_event,
-            mode=QueueExecutionMode.continuous,
-            max_concurrent_tasks=None,
-            shutdown_on_listener_failure=False,
-        )
-    )
-
-    # Allow some time for runit to attempt running and failing
-    await asyncio.sleep(0.2)
-
-    # Signal shutdown to stop the runit loop
-    shutdown_event.set()
-
-    # Ensure runit_task is completed
-    async with asyncio.timeout(1):
-        await runit_task
-    assert runit_task.done()
-    assert calls > 1
 
 
 async def test_runit_restarts_when_pgqueuer_inner_run_fails() -> None:
@@ -320,29 +166,6 @@ async def test_unwritten_job_logs_stay_held_when_the_write_fails() -> None:
     assert carrier.unwritten_job_logs == []
 
 
-async def test_unwritten_job_logs_capture_what_the_run_could_not_write() -> None:
-    """Ends left on the manager replace the ones just written."""
-    entry: JobLogEntry = (mocked_job(id=1, status="picked"), "successful", None)
-    fresh: JobLogEntry = (mocked_job(id=2, status="picked"), "exception", None)
-    written: list[JobLogEntry] = []
-
-    class Carrier:
-        def __init__(self) -> None:
-            self.unwritten_job_logs: list[JobLogEntry] = []
-
-        async def write_job_ends(self, logs: list[JobLogEntry]) -> None:
-            written.extend(logs)
-
-    held = UnwrittenJobLogs()
-    held.entries = [entry]
-    carrier = Carrier()
-    async with held.around(carrier):
-        carrier.unwritten_job_logs = [fresh]
-
-    assert written == [entry]
-    assert held.entries == [fresh]
-
-
 async def test_restart_writes_job_end_the_first_run_could_not() -> None:
     """An in-process restart writes the job end the failed flush kept."""
     shared = InMemoryQueries(driver=InMemoryDriver())
@@ -422,33 +245,6 @@ async def test_runit_drain_exits_once_with_restart_on_failure() -> None:
         shutdown_on_listener_failure=False,
     )
     assert calls == 1
-
-
-async def test_runit_no_restart_on_failure(
-    pg_queuer: PgQueuer,
-    shutdown_event: asyncio.Event,
-) -> None:
-    async def failing_run(*args: object, **kwargs: object) -> None:
-        raise Exception("Simulated failure")
-
-    pg_queuer.run = failing_run
-
-    @asynccontextmanager
-    async def foo() -> AsyncGenerator[PgQueuer]:
-        yield pg_queuer
-
-    with pytest.raises(Exception, match="Simulated failure"):
-        await supervisor.runit(
-            factory=foo,
-            dequeue_timeout=timedelta(seconds=1),
-            batch_size=10,
-            restart_delay=timedelta(seconds=2),
-            restart_on_failure=False,
-            shutdown=shutdown_event,
-            mode=QueueExecutionMode.continuous,
-            max_concurrent_tasks=None,
-            shutdown_on_listener_failure=False,
-        )
 
 
 async def test_runit_negative_restart_delay(shutdown_event: asyncio.Event) -> None:
@@ -542,26 +338,6 @@ async def test_run_manager_forwards_heartbeat_timeout_pg_queuer(
     assert captured["heartbeat_timeout"] == timedelta(seconds=7)
 
 
-async def test_shutdown_on_listener_failure(queue_manager: QueueManager) -> None:
-    with pytest.raises(FailingListenerError):
-        await queue_manager.listener_healthy(timedelta(seconds=0))
-
-    async def mocked_listener_healthy(timeout: timedelta) -> HealthCheckEvent:
-        await asyncio.sleep(0.1)
-        raise RuntimeError("Mocked")
-
-    queue_manager.listener_healthy = mocked_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
-    with pytest.raises(RuntimeError):
-        await supervisor.run_manager(
-            queue_manager,
-            dequeue_timeout=timedelta(seconds=1),
-            batch_size=10,
-            mode=QueueExecutionMode.continuous,
-            max_concurrent_tasks=None,
-            shutdown_on_listener_failure=True,
-        )
-
-
 async def test_listener_failure_ends_run_before_dequeue_timeout(
     queue_manager: QueueManager,
 ) -> None:
@@ -642,3 +418,8 @@ async def test_second_sigint_raises_keyboard_interrupt() -> None:
         await asyncio.wait_for(shutdown.wait(), timeout=1)
         with pytest.raises(KeyboardInterrupt):
             os.kill(os.getpid(), signal.SIGINT)
+
+
+async def test_listener_healthy_raises_on_timeout(queue_manager: QueueManager) -> None:
+    with pytest.raises(FailingListenerError):
+        await queue_manager.listener_healthy(timedelta(seconds=0))

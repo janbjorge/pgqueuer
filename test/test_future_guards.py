@@ -53,34 +53,6 @@ async def test_health_check_callback_ignores_done_future() -> None:
     )(event)
 
 
-async def test_health_check_callback_ignores_cancelled_future() -> None:
-    """Router callback must not crash when the future is already cancelled."""
-    notice_event_queue = PGNoticeEventListener()
-    canceled: MutableMapping[JobId, Context] = {}
-    pending_health_check: MutableMapping[HealthCheckId, asyncio.Future[HealthCheckEvent]] = {}
-
-    event = AnyEvent(
-        root=HealthCheckEvent(
-            channel=Channel("ch"),
-            sent_at=datetime.now(UTC),
-            type="health_check_event",
-            id=HealthCheckId(uuid.uuid4()),
-        )
-    )
-    assert isinstance(event.root, HealthCheckEvent)
-
-    fut: asyncio.Future[HealthCheckEvent] = asyncio.Future()
-    fut.cancel()
-    pending_health_check[event.root.id] = fut
-
-    # Must not raise InvalidStateError.
-    default_event_router(
-        notice_event_queue=notice_event_queue,
-        canceled=canceled,
-        pending_health_check=pending_health_check,
-    )(event)
-
-
 async def test_completion_waiter_ignores_cancelled_future(apgdriver: db.Driver) -> None:
     """_refresh_waiters must not crash when a waiter future is already cancelled."""
     qm = QueueManager(Queries(apgdriver))

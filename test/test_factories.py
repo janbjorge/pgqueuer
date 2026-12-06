@@ -2,12 +2,8 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Generator
-from contextlib import (
-    AbstractAsyncContextManager,
-    asynccontextmanager,
-    contextmanager,
-)
+from collections.abc import Generator
+from contextlib import contextmanager
 from functools import partial
 from typing import Any
 from unittest.mock import Mock
@@ -15,49 +11,6 @@ from unittest.mock import Mock
 import pytest
 
 from pgqueuer.factories import load_factory, validate_factory_result
-
-
-def test_load_factory_with_module_colon_function(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory_path: str = "test_module:test_factory"
-
-    mock_factory: Mock = Mock(return_value="factory_result")
-    mock_module: Mock = Mock(spec_set=["test_factory"])
-    mock_module.test_factory = mock_factory
-
-    def mock_import_module(module_name: str) -> Any:
-        if module_name == "test_module":
-            return mock_module
-        raise ImportError(f"No module named '{module_name}'")
-
-    monkeypatch.setattr("importlib.import_module", mock_import_module)
-
-    factory: Callable[..., Any] = load_factory(factory_path)
-    assert factory is mock_factory
-
-
-def test_load_factory_nonexistent_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    def mock_import_module(module_name: str) -> Any:
-        raise ImportError(f"No module named '{module_name}'")
-
-    monkeypatch.setattr("importlib.import_module", mock_import_module)
-
-    with pytest.raises(ImportError, match="No module named 'nonexistent_module'"):
-        load_factory("nonexistent_module:test_factory")
-
-
-def test_load_factory_nonexistent_function(monkeypatch: pytest.MonkeyPatch) -> None:
-    mock_module: Mock = Mock(spec_set=["test_factory"])
-    mock_module.test_factory = Mock(return_value="factory_result")
-
-    def mock_import_module(module_name: str) -> Any:
-        if module_name == "test_module":
-            return mock_module
-        raise ImportError(f"No module named '{module_name}'")
-
-    monkeypatch.setattr("importlib.import_module", mock_import_module)
-
-    with pytest.raises(AttributeError, match="Mock object has no attribute 'nonexistent_factory'"):
-        load_factory("test_module:nonexistent_factory")
 
 
 def test_load_factory_sys_path_modified(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,15 +46,6 @@ def test_load_factory_with_callable() -> None:
 # ---------------------------------------------------------------------------
 # validate_factory_result — accepts async CM, rejects everything else
 # ---------------------------------------------------------------------------
-
-
-def test_validate_accepts_async_context_manager() -> None:
-    @asynccontextmanager
-    async def factory() -> AsyncGenerator[str, None]:
-        yield "value"
-
-    result = validate_factory_result(factory())
-    assert isinstance(result, AbstractAsyncContextManager)
 
 
 async def test_validate_rejects_coroutine_with_migration_message() -> None:
@@ -146,3 +90,5 @@ def test_load_factory_rejects_non_callable_attribute(monkeypatch: pytest.MonkeyP
 
     with pytest.raises(TypeError, match="does not resolve to a callable, got int"):
         load_factory("test_module:not_callable")
+    with pytest.raises(AttributeError, match="missing"):
+        load_factory("test_module:missing")

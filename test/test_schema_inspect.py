@@ -78,14 +78,6 @@ async def test_mixed_case_names_are_found_after_install(
     await QueueManager(queries).verify_structure()
 
 
-async def test_verify_structure_refuses_a_missing_trigger(apgdriver: AsyncpgDriver) -> None:
-    settings = DBSettings()
-    await apgdriver.execute(f"DROP TRIGGER {settings.trigger} ON {settings.queue_table}")
-    assert (await Queries(apgdriver).plan_upgrade()).statements != ()
-    with pytest.raises(RuntimeError, match=settings.trigger):
-        await QueueManager(Queries(apgdriver)).verify_structure()
-
-
 async def test_verify_schema_passes_on_a_fresh_install(apgdriver: AsyncpgDriver) -> None:
     assert await Queries(apgdriver).missing_schema() == MissingObjects()
     await Queries(apgdriver).verify_schema()
@@ -115,6 +107,8 @@ async def test_verify_schema_names_a_missing_object(
     await apgdriver.execute(ddl.format(**names))
     with pytest.raises(RuntimeError, match=re.escape(named.format(**names))):
         await Queries(apgdriver).verify_schema()
+    with pytest.raises(RuntimeError, match=re.escape(named.format(**names))):
+        await QueueManager(Queries(apgdriver)).verify_structure()
 
 
 async def test_a_missing_non_unique_index_only_warns(

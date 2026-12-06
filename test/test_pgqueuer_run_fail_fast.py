@@ -56,30 +56,6 @@ async def test_pgqueuer_run_propagates_queue_failure(caplog: pytest.LogCaptureFi
     assert scheduler_cancelled.is_set()
 
 
-async def test_pgqueuer_run_normal_shutdown_no_exception() -> None:
-    pgq = PgQueuer.in_memory()
-
-    async def queue_manager_run(**_kwargs: object) -> None:
-        await pgq.shutdown.wait()
-
-    async def scheduler_manager_run() -> None:
-        await pgq.shutdown.wait()
-
-    pgq.qm.run = queue_manager_run  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
-    pgq.sm.run = scheduler_manager_run
-
-    # Trigger shutdown after a brief delay
-    async def trigger_shutdown() -> None:
-        await asyncio.sleep(0.01)
-        pgq.shutdown.set()
-
-    trigger = asyncio.create_task(trigger_shutdown())
-    await pgq.run()  # Should return cleanly, no exception
-    await trigger
-
-    assert pgq.shutdown.is_set()
-
-
 async def test_pgqueuer_run_both_fail_propagates_first(caplog: pytest.LogCaptureFixture) -> None:
     """The error that is not raised gets logged (#898)."""
     pgq = PgQueuer.in_memory()

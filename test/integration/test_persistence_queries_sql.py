@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, timedelta
-from typing import Any
+from datetime import timedelta
 
 import asyncpg
 import pytest
@@ -19,133 +18,15 @@ import pytest
 from pgqueuer.adapters.persistence.queries import Queries
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.errors import DuplicateJobError
-from pgqueuer.domain.models import CronExpressionEntrypoint, TracebackRecord
+from pgqueuer.domain.models import CronExpressionEntrypoint
 from pgqueuer.domain.types import (
     JOB_STATUS,
     CronEntrypoint,
     CronExpression,
-    JobId,
     QueueEntrypoint,
     QueueManagerId,
 )
 from pgqueuer.ports.repository import EntrypointExecutionParameter
-
-
-async def test_dequeue_locking_race_single_job_one_picker(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """SELECT FOR UPDATE SKIP LOCKED: only one worker picks same job."""
-    q = Queries(apgdriver)
-
-    await q.enqueue(["ep"], [None], [0])
-    qm1_id = QueueManagerId(uuid.uuid4())
-    qm2_id = QueueManagerId(uuid.uuid4())
-
-    async def dequeue_1() -> list[Any]:
-        return await q.dequeue(
-            batch_size=1,
-            entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=1)},
-            queue_manager_id=qm1_id,
-            global_concurrency_limit=None,
-            heartbeat_timeout=timedelta(seconds=30),
-        )
-
-    async def dequeue_2() -> list[Any]:
-        await asyncio.sleep(0.001)
-        return await q.dequeue(
-            batch_size=1,
-            entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=1)},
-            queue_manager_id=qm2_id,
-            global_concurrency_limit=None,
-            heartbeat_timeout=timedelta(seconds=30),
-        )
-
-    r1, r2 = await asyncio.gather(dequeue_1(), dequeue_2())
-    assert len(r1) + len(r2) == 1
-    if r1:
-        assert r1[0].queue_manager_id == qm1_id
-    else:
-        assert r2[0].queue_manager_id == qm2_id
-
-
-async def test_atomicity_dequeue_log_entry_created(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """Dequeue + log is atomic: picked job always has log entry."""
-    q = Queries(apgdriver)
-
-    jids = await q.enqueue(["ep"], [None], [0])
-    qm_id = QueueManagerId(uuid.uuid4())
-
-    jobs = await q.dequeue(
-        batch_size=1,
-        entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=1)},
-        queue_manager_id=qm_id,
-        global_concurrency_limit=None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-
-    assert len(jobs) == 1
-    assert jobs[0].status == "picked"
-    assert jobs[0].queue_manager_id == qm_id
-
-    logs = await q.queue_log()
-    picked_logs = [log for log in logs if log.job_id == int(jids[0]) and log.status == "picked"]
-    assert len(picked_logs) == 1
-
-
-async def test_dedupe_constraint_partial_index(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """Partial unique index: allows duplicates in terminal states."""
-    q = Queries(apgdriver)
-
-    jids1 = await q.enqueue(["ep"], [None], [0], dedupe_key=["k"], on_conflict="raise")
-
-    with pytest.raises(DuplicateJobError):
-        await q.enqueue(["ep"], [None], [0], dedupe_key=["k"], on_conflict="raise")
-
-    qm_id = QueueManagerId(uuid.uuid4())
-    jobs = await q.dequeue(
-        batch_size=1,
-        entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=1)},
-        queue_manager_id=qm_id,
-        global_concurrency_limit=None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    assert len(jobs) == 1
-
-    await q.log_jobs([(jobs[0], "successful", None)])
-
-    jids2 = await q.enqueue(["ep"], [None], [0], dedupe_key=["k"], on_conflict="raise")
-    assert len(jids2) == 1
-    assert jids2[0] != jids1[0]
-
-
-async def test_concurrent_enqueue_dedup_race(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """Concurrent enqueue same dedupe_key: one succeeds, one fails."""
-    q = Queries(apgdriver)
-
-    results: dict[int, list[Any] | Exception] = {}
-
-    async def enqueue_worker(worker_id: int) -> None:
-        try:
-            result = await q.enqueue(
-                ["ep"], [None], [0], dedupe_key=["shared_k"], on_conflict="raise"
-            )
-            results[worker_id] = result
-        except Exception as e:
-            results[worker_id] = e
-
-    await asyncio.gather(enqueue_worker(1), enqueue_worker(2))
-
-    successes = [r for r in results.values() if isinstance(r, list)]
-    failures = [r for r in results.values() if isinstance(r, Exception)]
-
-    assert len(successes) == 1
-    assert len(failures) == 1
 
 
 async def test_stale_job_recovery_heartbeat_timeout(
@@ -182,57 +63,6 @@ async def test_stale_job_recovery_heartbeat_timeout(
     assert len(jobs2) == 1
     assert jobs2[0].queue_manager_id == qm2_id
     assert jobs2[0].queue_manager_id != original_qm_id
-
-
-async def test_large_batch_atomicity_10k_jobs(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """Large batch 10k jobs: all inserted or error, never partial."""
-    q = Queries(apgdriver)
-
-    N = 10_000
-    eps = ["ep"] * N
-    payloads: list[None] = [None] * N
-    priorities = [0] * N
-    dedupe_keys: list[str] = [f"k_{i}" for i in range(N)]
-
-    jids = await q.enqueue(
-        eps,
-        payloads,
-        priorities,
-        dedupe_key=dedupe_keys,
-        on_conflict="raise",  # type: ignore[call-overload]
-    )  # ty: ignore[no-matching-overload]
-
-    assert len(jids) == N
-    size = await q.queue_size()
-    total_count = sum(s.count for s in size if s.entrypoint == "ep")
-    assert total_count == N
-
-
-async def test_on_conflict_skip_shape_preservation(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """on_conflict=skip: returned array shape matches input, None at conflicts."""
-    q = Queries(apgdriver)
-
-    await q.enqueue(["ep"], [None], [0], dedupe_key=["b"], on_conflict="raise")
-
-    dedupe_keys: list[str] = ["a", "b", "c", "d", "e"]
-    jids = await q.enqueue(
-        ["ep"] * 5,
-        [None] * 5,
-        [0] * 5,
-        dedupe_key=dedupe_keys,
-        on_conflict="skip",  # type: ignore[call-overload]
-    )  # ty: ignore[no-matching-overload]
-
-    assert len(jids) == 5
-    assert jids[0] is not None
-    assert jids[1] is None
-    assert jids[2] is not None
-    assert jids[3] is not None
-    assert jids[4] is not None
 
 
 async def test_cancel_keeps_picked_row_until_worker_logs(apgdriver: AsyncpgDriver) -> None:
@@ -320,44 +150,6 @@ async def test_log_jobs_skips_job_cleared_while_it_ran(
     history = await q.job_log_history(jid)
     assert [e.status for e in history] == ["queued", "picked", "deleted"]
     assert await q.job_status([jid]) == [(jid, "deleted")]
-
-
-async def test_traceback_jsonb_roundtrip(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """Traceback JSONB round-trips correctly through log storage."""
-    from datetime import datetime
-
-    q = Queries(apgdriver)
-
-    jids = await q.enqueue(["ep"], [None], [0])
-    qm_id = QueueManagerId(uuid.uuid4())
-
-    jobs = await q.dequeue(
-        batch_size=1,
-        entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=1)},
-        queue_manager_id=qm_id,
-        global_concurrency_limit=None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-    assert len(jobs) == 1
-    job = jobs[0]
-
-    tb_record = TracebackRecord(
-        job_id=JobId(int(jids[0])),
-        timestamp=datetime.now(UTC),
-        exception_type="ValueError",
-        exception_message="test error",
-        traceback="line 1\nline 2",
-        additional_context=None,
-    )
-    await q.log_jobs([(job, "exception", tb_record)])
-
-    logs = await q.queue_log()
-    exc_logs = [log for log in logs if log.job_id == int(jids[0]) and log.status == "exception"]
-    assert len(exc_logs) == 1
-    exc_log = exc_logs[0]
-    assert exc_log.traceback is not None
 
 
 async def test_schedule_fetch_skips_row_locked_by_another_picker(

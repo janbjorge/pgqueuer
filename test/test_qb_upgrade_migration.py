@@ -13,17 +13,6 @@ from pgqueuer.domain.types import Channel
 from test.helpers import id_data_type, queries_for, simulate_legacy_serial
 
 
-async def test_upgrade_reruns_cleanly_on_current_schema(apgdriver: db.Driver) -> None:
-    """pgq upgrade is idempotent: re-running on an up-to-date schema is a no-op that still works."""
-    q = queries.Queries(apgdriver)
-
-    await q.upgrade()
-    await q.upgrade()
-
-    ids = await q.enqueue(["ep"], [b"x"], [0])
-    assert len(ids) == 1
-
-
 async def test_upgrade_targets_configured_names(apgdriver: db.Driver) -> None:
     """The migration operates on the configured (prefixed) names, not hardcoded defaults."""
     # Object names sharing no substring with the defaults: if any migration

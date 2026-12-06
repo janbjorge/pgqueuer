@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -180,3 +181,21 @@ async def test_takeover_of_a_cancelled_job_does_not_run_it(apgdriver: AsyncpgDri
 
     assert ran == []
     assert await queries.job_status([job_id]) == [(job_id, "canceled")]
+
+
+async def test_stale_recovery_bypasses_concurrency_limit(queries: InMemoryQueries) -> None:
+    """Stale rows are recoverable even when picked count == concurrency_limit."""
+    heartbeat_timeout = timedelta(milliseconds=20)
+    serial = {QueueEntrypoint("ep"): EntrypointExecutionParameter(1)}
+
+    await queries.enqueue("ep", b"x", priority=1)
+    (leaked,) = await queries.dequeue(
+        10, serial, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=heartbeat_timeout
+    )
+
+    await asyncio.sleep(heartbeat_timeout.total_seconds() * 3)
+
+    jobs_b = await queries.dequeue(
+        10, serial, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=heartbeat_timeout
+    )
+    assert [j.id for j in jobs_b] == [leaked.id]

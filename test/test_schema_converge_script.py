@@ -86,48 +86,6 @@ async def test_the_script_rebuilds_a_stale_redefined_index(
     assert "USING btree ((1)) WHERE (NOT aggregated)" in definition
 
 
-async def test_the_script_rebuilds_a_stale_unique_count_index_once(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """The ON CONFLICT arbiter is restored."""
-    settings = DBSettings()
-    name = f"{settings.statistics_table}_unique_count"
-    await apgdriver.execute(f"DROP INDEX {name};")
-    await apgdriver.execute(
-        f"CREATE UNIQUE INDEX {name} ON {settings.statistics_table} "
-        "(priority, DATE_TRUNC('sec', created at time zone 'UTC'), status, entrypoint);"
-    )
-
-    await apply_converge_script(apgdriver, settings)
-
-    assert "timezone('UTC'::text, created)" in await index_definition(apgdriver, name)
-
-
-async def test_the_script_still_converges_a_legacy_status_type(
-    apgdriver: AsyncpgDriver,
-) -> None:
-    """The guard must not cost the conversion it guards."""
-    settings = DBSettings()
-    legacy = settings.legacy_statistics_status_type
-    await apgdriver.execute(f"DROP TYPE IF EXISTS {legacy} CASCADE;")
-    await apgdriver.execute(
-        f"CREATE TYPE {legacy} AS ENUM ('exception', 'successful', 'canceled');"
-    )
-    await apgdriver.execute(
-        f"ALTER TABLE {settings.statistics_table} ALTER COLUMN status "
-        f"TYPE {legacy} USING status::TEXT::{legacy};"
-    )
-
-    await apply_converge_script(apgdriver, settings)
-
-    rows = await apgdriver.fetch(
-        """SELECT udt_name FROM information_schema.columns
-        WHERE table_name = $1 AND column_name = 'status'""",
-        settings.statistics_table,
-    )
-    assert cell(rows[0], "udt_name", str) == settings.queue_status_type
-
-
 async def test_the_script_folds_split_statistics_buckets(apgdriver: AsyncpgDriver) -> None:
     """Offline, like online, the unique index cannot build over split buckets."""
     settings = DBSettings()

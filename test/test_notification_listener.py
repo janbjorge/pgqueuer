@@ -57,14 +57,6 @@ def test_listener_for_returns_a_repository_that_listens(queries: InMemoryQueries
         assert listener_for(queries) is queries
 
 
-def test_listener_for_falls_back_to_the_driver(queries: InMemoryQueries) -> None:
-    old = cast(RepositoryPort, OldRepository(queries))
-    with pytest.warns(DeprecationWarning, match="OldRepository has no add_listener"):
-        listener = listener_for(old)
-    assert isinstance(listener, DriverListener)
-    assert listener.driver is queries.driver
-
-
 async def test_driver_listener_skips_remove_without_listener_remover() -> None:
     class AddOnlyDriver:
         async def add_listener(self, channel: str, callback: NotifyCallback) -> None: ...

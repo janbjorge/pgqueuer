@@ -74,4 +74,6 @@ async def test_run_removes_signal_handlers_on_return() -> None:
     """run() removes its SIGINT/SIGTERM handlers when it returns (#1133)."""
     await pgqueuer.run(factory, mode=QueueExecutionMode.drain, dequeue_timeout=timedelta(0.1))
 
-    assert asyncio.get_running_loop().remove_signal_handler(signal.SIGTERM) is False
+    loop = asyncio.get_running_loop()
+    removed = [loop.remove_signal_handler(signum) for signum in (signal.SIGINT, signal.SIGTERM)]
+    assert removed == [False, False]
