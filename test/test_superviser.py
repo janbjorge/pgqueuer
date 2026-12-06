@@ -51,6 +51,16 @@ async def test_setup_shutdown_handlers_invalid_manager(
         supervisor.setup_shutdown_handlers(InvalidManager(), shutdown_event)
 
 
+async def test_setup_signal_handlers() -> None:
+    """SIGTERM sets shutdown in the block. The block removes the handlers on exit."""
+    shutdown = asyncio.Event()
+    with supervisor.setup_signal_handlers(shutdown):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(shutdown.wait(), timeout=1)
+
+    assert asyncio.get_running_loop().remove_signal_handler(signal.SIGINT) is False
+
+
 async def test_runit_restarts_when_pgqueuer_inner_run_fails() -> None:
     """PgQueuer.run's finally must not latch process shutdown and defeat restart.
 
