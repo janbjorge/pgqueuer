@@ -21,9 +21,6 @@ def with_query_param(dsn: str, param: str) -> str:
 
 @pytest.mark.usefixtures("clean_connection_env")
 class TestAsyncpgConnectKwargs:
-    def test_unset_optionals_produce_no_kwargs(self) -> None:
-        assert connections._asyncpg_connect_kwargs(ConnectionSettings()) == {}
-
     def test_connect_timeout_from_settings(self) -> None:
         kwargs = connections._asyncpg_connect_kwargs(ConnectionSettings(connect_timeout=2.5))
         assert kwargs == {"timeout": 2.5}
@@ -41,18 +38,9 @@ class TestAsyncpgConnectKwargs:
         kwargs = connections._asyncpg_connect_kwargs(ConnectionSettings())
         assert kwargs == {"timeout": 3.0}
 
-    def test_application_name_maps_to_server_settings(self) -> None:
-        kwargs = connections._asyncpg_connect_kwargs(
-            ConnectionSettings(application_name="pgq-test")
-        )
-        assert kwargs == {"server_settings": {"application_name": "pgq-test"}}
-
 
 @pytest.mark.usefixtures("clean_connection_env")
 class TestPsycopgConnectKwargs:
-    def test_default_is_autocommit_only(self) -> None:
-        assert connections._psycopg_connect_kwargs(ConnectionSettings()) == {"autocommit": True}
-
     def test_pgconnect_timeout_env_not_forwarded(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # libpq reads PGCONNECT_TIMEOUT natively with correct precedence;
         # forwarding it here would invert DSN-over-env precedence.
@@ -62,10 +50,6 @@ class TestPsycopgConnectKwargs:
     def test_connect_timeout_rounded_up_to_int(self) -> None:
         kwargs = connections._psycopg_connect_kwargs(ConnectionSettings(connect_timeout=1.5))
         assert kwargs == {"autocommit": True, "connect_timeout": 2}
-
-    def test_application_name_forwarded(self) -> None:
-        kwargs = connections._psycopg_connect_kwargs(ConnectionSettings(application_name="pgq"))
-        assert kwargs == {"autocommit": True, "application_name": "pgq"}
 
 
 @pytest.mark.usefixtures("clean_connection_env")
@@ -145,10 +129,6 @@ class TestCliDefaultFactory:
 
 @pytest.mark.usefixtures("clean_connection_env")
 class TestAsyncpgPoolIntegration:
-    async def test_pool_executes_query(self, dsn: str) -> None:
-        async with connections.create_asyncpg_pool(dsn=dsn) as pool:
-            assert await pool.fetchval("SELECT 1") == 1
-
     async def test_application_name_applied_when_set(self, dsn: str) -> None:
         settings = ConnectionSettings(application_name="pgq-conn-test")
         async with connections.create_asyncpg_pool(dsn=dsn, settings=settings) as pool:

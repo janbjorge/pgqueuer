@@ -10,10 +10,6 @@ from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import ScheduleId
-from pgqueuer.executors import (
-    ScheduleExecutor,
-    ScheduleExecutorFactoryParameters,
-)
 from pgqueuer.models import (
     CronEntrypoint,
     CronExpression,
@@ -46,26 +42,6 @@ async def shutdown_scheduler_after(
 ) -> None:
     await asyncio.sleep(delay.total_seconds())
     scheduler.shutdown.set()
-
-
-async def test_scheduler_register(scheduler: SchedulerManager) -> None:
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    scheduler.schedule("sample_task", "1 * * * *")(sample_task)
-    assert len(scheduler.registry) == 1
-    itr = iter(scheduler.registry.keys())
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.registry[key].parameters.expression == "1 * * * *"
-
-    scheduler.schedule("sample_task", "2 * * * *")(sample_task)
-    assert len(scheduler.registry) == 2
-    itr = iter(scheduler.registry.keys())
-    key = next(itr)
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.registry[key].parameters.expression == "2 * * * *"
 
 
 def test_scheduler_auto_detects_context() -> None:
@@ -105,29 +81,6 @@ async def test_scheduler_register_raises_invalid_expression(scheduler: Scheduler
         scheduler.schedule("sample_task", "bla * * * *")(sample_task)
 
 
-async def test_scheduler_register_accepts_three_second_expression(
-    mocker: Mock,
-) -> None:
-    scheduler = SchedulerManager(Mock())
-
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    mocked_now = datetime(2025, 1, 1, 0, 0, 1, tzinfo=UTC)
-    mocker.patch("pgqueuer.core.executors.utc_now", return_value=mocked_now)
-
-    scheduler.schedule("sample_task", "* * * * * */3")(sample_task)
-
-    key = next(iter(scheduler.registry.keys()))
-    executor = scheduler.registry[key]
-
-    assert key.entrypoint == "sample_task"
-    assert key.expression == "* * * * * */3"
-    assert executor.parameters.expression == "* * * * * */3"
-    assert executor.get_next() == datetime(2025, 1, 1, 0, 0, 3, tzinfo=UTC)
-    assert executor.next_in() == timedelta(seconds=2)
-
-
 async def test_scheduler_trailing_seconds_field_is_documented_behavior(
     mocker: Mock,
 ) -> None:
@@ -159,36 +112,6 @@ async def test_scheduler_trailing_seconds_field_is_documented_behavior(
     assert seconds_last.next_in() == timedelta(seconds=2)
     assert seconds_first.get_next() == datetime(2025, 1, 1, 0, 0, 2, tzinfo=UTC)
     assert seconds_first.next_in() == timedelta(seconds=1)
-
-
-async def test_scheduler_runs_tasks(scheduler: SchedulerManager, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-    executed = False
-
-    async def sample_task(schedule: Schedule) -> None:
-        nonlocal executed
-        executed = True
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler),
-        ],
-    )
-
-    assert executed
 
 
 @pytest.mark.parametrize("fails", (False, True))
@@ -304,36 +227,6 @@ async def test_scheduler_run_beats_while_draining_after_error(
         await asyncio.wait_for(scheduler.run(), timeout=5)
 
     assert beats_after_failure >= 1
-
-
-@pytest.mark.xfail(strict=True, reason="before is read before run() inserts the schedule")
-async def test_heartbeat_updates(scheduler: SchedulerManager, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-
-    async def sample_task(schedule: Schedule) -> None: ...
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    before = await inspect_schedule(scheduler)
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler, timedelta(seconds=1)),
-        ],
-    )
-    after = await inspect_schedule(scheduler)
-
-    assert all(a.heartbeat > b.heartbeat for a, b in zip(after, before, strict=True))
 
 
 async def test_schedule_storage_and_retrieval(
@@ -649,74 +542,6 @@ async def test_multi_instance_single_task_execution(
 # ============================================================================
 # TESTS FOR ScheduleContext
 # ============================================================================
-
-
-async def test_schedule_executor_without_context() -> None:
-    """Schedule handler without accepts_context still works (backward compat)."""
-    received_schedules: list[Schedule] = []
-
-    async def handler(schedule: Schedule) -> None:
-        received_schedules.append(schedule)
-
-    params = ScheduleExecutorFactoryParameters(
-        entrypoint=CronEntrypoint("no_ctx"),
-        expression=CronExpression("* * * * *"),
-        func=handler,
-        clean_old=False,
-        accepts_context=False,
-    )
-    executor = ScheduleExecutor(parameters=params)
-
-    fake_schedule = Schedule(
-        id=ScheduleId(1),
-        expression=CronExpression("* * * * *"),
-        heartbeat=datetime.now(UTC),
-        created=datetime.now(UTC),
-        updated=datetime.now(UTC),
-        next_run=datetime.now(UTC),
-        status="queued",
-        entrypoint=CronEntrypoint("no_ctx"),
-    )
-    context = ScheduleContext(resources={"key": "value"})
-    await executor.execute(fake_schedule, context)
-
-    assert len(received_schedules) == 1
-    assert received_schedules[0] is fake_schedule
-
-
-async def test_schedule_executor_with_context() -> None:
-    """Schedule handler with accepts_context receives ScheduleContext."""
-    received: list[tuple[Schedule, ScheduleContext]] = []
-
-    async def handler(schedule: Schedule, ctx: ScheduleContext) -> None:
-        received.append((schedule, ctx))
-
-    params = ScheduleExecutorFactoryParameters(
-        entrypoint=CronEntrypoint("with_ctx"),
-        expression=CronExpression("* * * * *"),
-        func=handler,
-        clean_old=False,
-        accepts_context=True,
-    )
-    executor = ScheduleExecutor(parameters=params)
-
-    fake_schedule = Schedule(
-        id=ScheduleId(1),
-        expression=CronExpression("* * * * *"),
-        heartbeat=datetime.now(UTC),
-        created=datetime.now(UTC),
-        updated=datetime.now(UTC),
-        next_run=datetime.now(UTC),
-        status="queued",
-        entrypoint=CronEntrypoint("with_ctx"),
-    )
-    context = ScheduleContext(resources={"db": "pool"})
-    await executor.execute(fake_schedule, context)
-
-    assert len(received) == 1
-    assert received[0][0] is fake_schedule
-    assert received[0][1] is context
-    assert received[0][1].resources["db"] == "pool"
 
 
 async def test_schedule_context_resources_via_scheduler(

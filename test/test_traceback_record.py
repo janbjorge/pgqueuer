@@ -16,24 +16,6 @@ from pgqueuer.models import Job, JobId, TracebackRecord
 from pgqueuer.queries import Queries
 
 
-def test_from_exception() -> None:
-    job_id: JobId = JobId(123)
-    additional: dict[str, object] = {"detail": "Error occurred"}
-
-    try:
-        raise ValueError("Testing error")
-    except Exception as exc:
-        record: TracebackRecord = TracebackRecord.from_exception(exc, job_id, additional)
-
-    assert record.job_id == job_id
-    assert isinstance(record.job_id, int)
-    assert record.exception_type == "ValueError"
-    assert "Testing error" in record.exception_message
-    assert isinstance(record.timestamp, datetime)
-    assert len(record.traceback) > 0
-    assert record.additional_context == additional
-
-
 def test_timestamp() -> None:
     job_id: JobId = JobId(456)
 

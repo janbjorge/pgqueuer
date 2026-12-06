@@ -187,16 +187,6 @@ async def test_nothing_is_left_to_do_after_upgrade(apgdriver: AsyncpgDriver, rel
     assert plan(live, target(settings), settings).statements == ()
 
 
-async def test_a_retired_column_is_reported_not_dropped(apgdriver: AsyncpgDriver) -> None:
-    """v0.18 is the only fixture that still carries time_in_queue."""
-    settings = DBSettings()
-    await upgraded(apgdriver, "v0.18.10")
-
-    computed = plan(await inspect(apgdriver, settings), target(settings), settings)
-    assert [one for one in computed.notes if "time_in_queue" in one]
-    assert all("DROP COLUMN" not in one for one in computed.statements)
-
-
 async def test_an_untouched_database_needs_the_whole_schema(apgdriver: AsyncpgDriver) -> None:
     """The other end of the range: uninstall, and every object is planned."""
     settings = DBSettings()

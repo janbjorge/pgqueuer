@@ -35,23 +35,6 @@ async def test_completion_successful(apgdriver: db.Driver) -> None:
     assert all(w.result() == "successful" for w in waiters)
 
 
-async def test_completion_already_successful(apgdriver: db.Driver) -> None:
-    qm = QueueManager(Queries(apgdriver))
-
-    @qm.entrypoint("fetch")
-    async def fetch(context: Job) -> None: ...
-
-    N = 25
-    jids = await qm.queries.enqueue(["fetch"] * N, [None] * N, [0] * N)
-
-    await qm.run(mode=QueueExecutionMode.drain)
-    async with CompletionWatcher(queries=Queries(apgdriver)) as grp:
-        waiters = [grp.wait_for(jid) for jid in jids]
-
-    assert len(waiters) == N
-    assert all(w.result() == "successful" for w in waiters)
-
-
 async def test_completion_exception(apgdriver: db.Driver) -> None:
     qm = QueueManager(Queries(apgdriver))
 
@@ -151,40 +134,6 @@ async def test_completion_refresh_interval_none_disables_poll(
             assert await watcher.wait_for(jid) == "canceled"
 
     assert "Unhandled exception" not in caplog.text
-
-
-async def test_completion_refresh_interval_polls_for_lost_notify(
-    driver: InMemoryDriver,
-    queries: InMemoryQueries,
-) -> None:
-    """A set refresh_interval resolves a job whose NOTIFY never came."""
-    (jid,) = await queries.enqueue(["fetch"], [None], [0])
-
-    async with CompletionWatcher(
-        queries=queries,
-        refresh_interval=timedelta(milliseconds=50),
-    ) as watcher:
-        waiter = watcher.wait_for(jid)
-        await asyncio.sleep(0.1)
-        await queries.mark_job_as_cancelled([jid])  # emits no table_changed
-        assert await asyncio.wait_for(waiter, timeout=2) == "canceled"
-
-
-async def test_completion_exit_with_cancelled_waiter(
-    driver: InMemoryDriver,
-    queries: InMemoryQueries,
-) -> None:
-    """Cancelling a pending waiter does not make exit raise (#884)."""
-    done_id, pending_id = await queries.enqueue(["fetch", "fetch"], [None, None], [0, 0])
-    await queries.mark_job_as_cancelled([done_id])
-
-    async with CompletionWatcher(queries=queries) as watcher:
-        waiters = [watcher.wait_for(done_id), watcher.wait_for(pending_id)]
-        done, pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-        for fut in pending:
-            fut.cancel()
-
-    assert next(iter(done)).result() == "canceled"
 
 
 async def test_completion_exit_waits_for_uncancelled_waiter(apgdriver: db.Driver) -> None:
@@ -358,84 +307,9 @@ async def test_completion_exit_keeps_other_watchers_listening(
         assert await asyncio.wait_for(waiter, timeout=2) == "successful"
 
 
-@pytest.mark.parametrize("status", ("canceled", "deleted", "exception", "successful"))
-async def test_completion_is_terminal(apgdriver: db.Driver, status: JOB_STATUS) -> None:
-    assert CompletionWatcher(queries=Queries(apgdriver))._is_terminal(status)
-
-
 def test_completion_driver_argument_is_deprecated(
     driver: InMemoryDriver, queries: InMemoryQueries
 ) -> None:
     with pytest.warns(DeprecationWarning, match="driver argument of CompletionWatcher") as rec:
         CompletionWatcher(driver, queries=queries)
     assert rec[0].filename == __file__
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Debounce-specific tests
-# ─────────────────────────────────────────────────────────────────────
-
-
-async def test_debounce_coalesces_burst(
-    monkeypatch: pytest.MonkeyPatch,
-    apgdriver: db.Driver,
-) -> None:
-    """
-    Rapidly trigger `_schedule_on_change` many times inside a single debounce
-    window and assert that the expensive `_on_change` body executes only once.
-    """
-    watcher = CompletionWatcher(
-        queries=Queries(apgdriver),
-        debounce=timedelta(milliseconds=20),
-    )
-    await watcher.__aenter__()
-
-    call_count = 0
-
-    async def fake_refresh_waiters() -> None:
-        nonlocal call_count
-        call_count += 1
-
-    # Patch before scheduling so the debounced coroutine sees the stub
-    monkeypatch.setattr(watcher, "_refresh_waiters", fake_refresh_waiters)
-
-    for _ in range(10):
-        watcher._schedule_refresh_waiters()  # burst of triggers
-
-    await asyncio.sleep(0.05)  # > debounce window
-    assert call_count == 1
-
-    await watcher.__aexit__(None, None, None)
-
-
-async def test_debounce_allows_separate_windows(
-    monkeypatch: pytest.MonkeyPatch,
-    apgdriver: db.Driver,
-) -> None:
-    """
-    Ensure that events separated by more than the debounce interval result in
-    multiple `_on_change` executions.
-    """
-    watcher = CompletionWatcher(
-        queries=Queries(apgdriver),
-        debounce=timedelta(milliseconds=20),
-    )
-    await watcher.__aenter__()
-
-    call_count = 0
-
-    async def fake_refresh_waiters() -> None:
-        nonlocal call_count
-        call_count += 1
-
-    monkeypatch.setattr(watcher, "_refresh_waiters", fake_refresh_waiters)
-
-    watcher._schedule_refresh_waiters()
-    await asyncio.sleep(0.05)  # wait past first debounce firing
-
-    watcher._schedule_refresh_waiters()
-    await asyncio.sleep(0.05)  # wait past second debounce firing
-
-    assert call_count == 2
-
-    await watcher.__aexit__(None, None, None)

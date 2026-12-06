@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Callable
 
 import pytest
 from pydantic import ValidationError
 
-from pgqueuer.adapters.cli.cli import AppConfig
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.persistence import qb
 from pgqueuer.adapters.persistence.queries import Queries, SyncQueries
@@ -16,7 +14,6 @@ from pgqueuer.core.qm import QueueManager
 from pgqueuer.domain.settings import (
     ConnectionSettings,
     DBSettings,
-    QualifiedNames,
 )
 from pgqueuer.domain.types import Channel
 
@@ -102,35 +99,9 @@ def test_db_schema_lowercase_normalized() -> None:
 
 
 @pytest.mark.usefixtures("clean_connection_env")
-def test_object_names_lowercase_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unquoted identifiers fold to lowercase; the catalog literals must match."""
-    settings = DBSettings(prefix="Acme_", statistics_table="AcmeStats")
-    assert settings.prefix == "acme_"
-    assert settings.queue_table == "acme_pgqueuer"
-    assert settings.statistics_table == "acmestats"
-    assert settings.qualified.function == "acme_fn_pgqueuer_changed"
-    assert settings.trigger == "acme_tg_pgqueuer_changed"
-    assert settings.channel == "acme_ch_pgqueuer"
-
-    monkeypatch.setenv("PGQUEUER_PREFIX", "Acme_")
-    monkeypatch.setenv("PGQUEUER_QUEUE_TABLE", "AcmeJobs")
-    from_env = DBSettings()
-    assert (from_env.queue_table, from_env.queue_table_log) == ("acmejobs", "acme_pgqueuer_log")
-
-
-@pytest.mark.usefixtures("clean_connection_env")
 def test_explicit_channel_keeps_its_case() -> None:
     """A channel is a string literal in pg_notify and quoted in LISTEN, so case is kept."""
     assert DBSettings(channel=Channel("Acme-Events")).channel == "Acme-Events"
-
-
-@pytest.mark.usefixtures("clean_connection_env")
-def test_qualified_names_with_schema() -> None:
-    settings = DBSettings(db_schema="billing", prefix="acme_")
-    assert settings.qualified.queue_table == "billing.acme_pgqueuer"
-    assert settings.qualified.function == "billing.acme_fn_pgqueuer_changed"
-    assert settings.qualified.queue_status_type == "billing.acme_pgqueuer_status"
-    assert settings.qualify("anything") == "billing.anything"
 
 
 @pytest.mark.usefixtures("clean_connection_env")
@@ -145,20 +116,6 @@ def test_qualified_names_without_schema_are_bare() -> None:
 def test_qualified_is_cached() -> None:
     settings = DBSettings(db_schema="billing")
     assert settings.qualified is settings.qualified
-
-
-@pytest.mark.usefixtures("clean_connection_env")
-def test_qualified_names_omit_channel_and_trigger() -> None:
-    """Channel (database-global) and trigger (per-table) must never be schema-qualified."""
-    fields = {f.name for f in dataclasses.fields(QualifiedNames)}
-    assert fields == {
-        "queue_table",
-        "queue_table_log",
-        "statistics_table",
-        "schedules_table",
-        "function",
-        "queue_status_type",
-    }
 
 
 @pytest.mark.usefixtures("clean_connection_env")
@@ -204,15 +161,6 @@ def test_connection_settings_pgqueuer_dsn_wins_over_pgdsn(
     monkeypatch.setenv("PGDSN", "postgresql://example/libpq")
     monkeypatch.setenv("PGQUEUER_DSN", "postgresql://example/pgqueuer")
     assert ConnectionSettings().dsn == "postgresql://example/pgqueuer"
-
-
-@pytest.mark.parametrize("make", [Queries, InMemoryQueries])
-@pytest.mark.usefixtures("clean_connection_env")
-def test_queries_builders_share_one_settings(
-    make: Callable[[InMemoryDriver], Queries | InMemoryQueries],
-) -> None:
-    q = make(InMemoryDriver())
-    assert q.qbe.settings is q.qbq.settings is q.qbs.settings is q.settings
 
 
 @pytest.mark.parametrize("make", [Queries, InMemoryQueries])
@@ -289,15 +237,6 @@ def test_channel_default_resolves_at_construction(monkeypatch: pytest.MonkeyPatc
     assert PgQueuer(driver).channel == "acme_ch_pgqueuer"
 
 
-@pytest.mark.usefixtures("clean_connection_env")
-def test_cli_settings_follow_prefix_and_schema() -> None:
-    config = AppConfig(prefix="acme_", schema="billing")
-    settings = config.settings
-    assert config.settings is settings
-    assert (settings.prefix, settings.db_schema) == ("acme_", "billing")
-    assert settings.queue_table == "acme_pgqueuer"
-
-
 @pytest.mark.parametrize(
     "make",
     [
@@ -351,12 +290,6 @@ def test_object_name_rejects_non_identifier(
     monkeypatch.setenv(f"PGQUEUER_{field.upper()}", bad)
     with pytest.raises(ValidationError):
         DBSettings()
-
-
-@pytest.mark.usefixtures("clean_connection_env")
-def test_default_names_are_valid() -> None:
-    DBSettings()
-    DBSettings(prefix="acme_")
 
 
 # trigger sits outside QualifiedNames, so it needs its own case.

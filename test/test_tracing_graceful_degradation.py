@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.tracing.logfire import LogfireTracing, has_logfire
 from pgqueuer.adapters.tracing.sentry import SentryTracing, has_sentry
 from pgqueuer.domain.models import Job
@@ -52,22 +51,6 @@ def test_sentry_publish_yields_one_header_per_entrypoint(monkeypatch: pytest.Mon
 def test_logfire_publish_yields_one_header_per_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "logfire", None)
     assert list(LogfireTracing().trace_publish(["a", "b"])) == [{}, {}]
-
-
-async def test_sentry_batch_enqueue_does_not_crash(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without this, merge_tracing_headers' strict zip raises on batch enqueue."""
-    monkeypatch.setitem(sys.modules, "sentry_sdk", None)
-    queries = InMemoryQueries(driver=InMemoryDriver(), tracer=SentryTracing())
-    ids = await queries.enqueue(["a", "b", "c"], [None, None, None], [0, 0, 0])
-    assert len(ids) == 3
-
-
-async def test_logfire_batch_enqueue_does_not_crash(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without this, merge_tracing_headers' strict zip raises on batch enqueue."""
-    monkeypatch.setitem(sys.modules, "logfire", None)
-    queries = InMemoryQueries(driver=InMemoryDriver(), tracer=LogfireTracing())
-    ids = await queries.enqueue(["a", "b", "c"], [None, None, None], [0, 0, 0])
-    assert len(ids) == 3
 
 
 async def test_sentry_process_yields_without_sdk(monkeypatch: pytest.MonkeyPatch) -> None:

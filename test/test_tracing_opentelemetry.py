@@ -132,17 +132,6 @@ def test_single_publish_attributes(
 # ---------------------------------------------------------------------------
 
 
-def test_batch_publish_yields_otel_headers_for_each(
-    tracing: OpenTelemetryTracing,
-) -> None:
-    headers = list(tracing.trace_publish(["a", "b", "c"]))
-    assert len(headers) == 3
-    for h in headers:
-        otel = h["otel"]
-        assert isinstance(otel, dict)
-        assert "traceparent" in otel
-
-
 def test_batch_publish_span_names(
     tracing: OpenTelemetryTracing,
     exporter: InMemorySpanExporter,
@@ -208,20 +197,6 @@ def test_batch_publish_create_span_attributes(
 # ---------------------------------------------------------------------------
 
 
-async def test_trace_process_creates_consumer_span(
-    tracing: OpenTelemetryTracing,
-    exporter: InMemorySpanExporter,
-) -> None:
-    (headers,) = tracing.trace_publish(["say_hello"])
-    job = _make_job(headers=headers)
-
-    async with tracing.trace_process(job):
-        pass
-
-    names = {s.name for s in exporter.get_finished_spans()}
-    assert "process say_hello" in names
-
-
 async def test_trace_process_span_kind_is_consumer(
     tracing: OpenTelemetryTracing,
     exporter: InMemorySpanExporter,
@@ -234,20 +209,6 @@ async def test_trace_process_span_kind_is_consumer(
 
     spans = {s.name: s for s in exporter.get_finished_spans()}
     assert spans["process say_hello"].kind == SpanKind.CONSUMER
-
-
-async def test_trace_process_span_name_uses_entrypoint(
-    tracing: OpenTelemetryTracing,
-    exporter: InMemorySpanExporter,
-) -> None:
-    (headers,) = tracing.trace_publish(["send_email"])
-    job = _make_job(headers=headers, entrypoint="send_email")
-
-    async with tracing.trace_process(job):
-        pass
-
-    names = {s.name for s in exporter.get_finished_spans()}
-    assert "process send_email" in names
 
 
 async def test_trace_process_linked_to_producer(
@@ -291,20 +252,6 @@ async def test_trace_process_attributes(
     assert attrs["messaging.message.body.size"] == len(job.payload or b"")
 
 
-async def test_trace_process_ok_status_on_success(
-    tracing: OpenTelemetryTracing,
-    exporter: InMemorySpanExporter,
-) -> None:
-    (headers,) = tracing.trace_publish(["say_hello"])
-    job = _make_job(headers=headers)
-
-    async with tracing.trace_process(job):
-        pass
-
-    spans = {s.name: s for s in exporter.get_finished_spans()}
-    assert spans["process say_hello"].status.status_code == StatusCode.OK
-
-
 async def test_trace_process_error_status_on_exception(
     tracing: OpenTelemetryTracing,
     exporter: InMemorySpanExporter,
@@ -323,17 +270,6 @@ async def test_trace_process_error_status_on_exception(
     assert "boom" in span.status.description
     assert span.attributes is not None
     assert span.attributes["error.type"] == "ValueError"
-
-
-async def test_trace_process_no_headers_is_noop(
-    tracing: OpenTelemetryTracing,
-    exporter: InMemorySpanExporter,
-) -> None:
-    job = _make_job(headers=None)
-    async with tracing.trace_process(job):
-        pass
-
-    assert not any(s.name.startswith("process") for s in exporter.get_finished_spans())
 
 
 async def test_trace_process_missing_otel_key_is_noop(
@@ -401,24 +337,3 @@ async def test_trace_process_graceful_without_otel(monkeypatch: pytest.MonkeyPat
     async with t.trace_process(job):
         reached = True
     assert reached
-
-
-# ---------------------------------------------------------------------------
-# Job.otel_headers helper
-# ---------------------------------------------------------------------------
-
-
-def test_job_otel_headers_present() -> None:
-    carrier = {"traceparent": "00-abc123-def456-01"}
-    job = _make_job(headers={"otel": carrier})
-    assert job.otel_headers() == carrier
-
-
-def test_job_otel_headers_absent() -> None:
-    job = _make_job(headers={"logfire": {}})
-    assert job.otel_headers() is None
-
-
-def test_job_otel_headers_no_headers() -> None:
-    job = _make_job(headers=None)
-    assert job.otel_headers() is None

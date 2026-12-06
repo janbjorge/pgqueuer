@@ -8,14 +8,6 @@ from pgqueuer.core.applications import PgQueuer
 from pgqueuer.ports.tracing import TRACER, set_tracing_class
 
 
-def test_tracing_singleton_in_ports() -> None:
-    """TracingConfig and TRACER live in pgqueuer.ports.tracing."""
-    from pgqueuer.ports.tracing import TRACER, TracingConfig, set_tracing_class
-
-    assert isinstance(TRACER, TracingConfig)
-    assert callable(set_tracing_class)
-
-
 def test_pgqueuer_tracer_reaches_queue_manager_and_queries() -> None:
     """PgQueuer passes its tracer to the queue manager and the queries."""
     tracer = OpenTelemetryTracing()

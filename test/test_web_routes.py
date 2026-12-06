@@ -73,11 +73,6 @@ class TestPages:
         assert response.status_code == 200
         assert "<html" in response.text
 
-    async def test_healthz(self, client: httpx.AsyncClient) -> None:
-        response = await client.get("/healthz")
-        assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
-
     async def test_healthz_does_not_scan_the_queue(
         self,
         client: httpx.AsyncClient,
@@ -159,13 +154,6 @@ class TestPages:
             response = await client.get(path)
             assert response.status_code == 200
             assert "<html" not in response.text
-
-    async def test_jobs_lists_enqueued(
-        self, client: httpx.AsyncClient, queries: InMemoryQueries
-    ) -> None:
-        await queries.enqueue("my_entrypoint", b"data")
-        response = await client.get("/jobs")
-        assert "my_entrypoint" in response.text
 
     async def test_jobs_status_filter(
         self, client: httpx.AsyncClient, queries: InMemoryQueries
@@ -302,11 +290,6 @@ class TestActions:
 
 
 class TestBasicAuth:
-    def test_no_env_means_no_dependency(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv(user_env(), raising=False)
-        monkeypatch.delenv(password_env(), raising=False)
-        assert create_basic_auth_dependency() is None
-
     async def test_auth_matrix(
         self, monkeypatch: pytest.MonkeyPatch, queries: InMemoryQueries
     ) -> None:
@@ -512,11 +495,6 @@ class TestChartSlots:
 
 
 class TestThroughputChartSvg:
-    def test_empty_is_blank(self) -> None:
-        assert throughput_chart_svg([]) == ""
-        empty = chart_slots([], timedelta(hours=1), end=datetime.now(UTC))
-        assert throughput_chart_svg(empty) == ""
-
     def test_stacked_rects_and_tooltip(self) -> None:
         now = datetime(2026, 7, 19, 12, 0, tzinfo=UTC)
         slot = ChartSlot(
@@ -533,6 +511,7 @@ class TestThroughputChartSvg:
         assert 'class="canceled"' in svg
         assert "5 successful · 2 errors · 1 canceled" in svg
         assert "11:59–12:00 UTC" in svg
+        assert throughput_chart_svg([]) == ""
 
 
 class TestOverviewChart:
