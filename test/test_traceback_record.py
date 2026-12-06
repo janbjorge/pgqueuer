@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -12,6 +14,51 @@ from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.types import QueueExecutionMode
 from pgqueuer.models import Job, JobId, TracebackRecord
 from pgqueuer.queries import Queries
+
+
+def test_timestamp() -> None:
+    job_id: JobId = JobId(456)
+
+    try:
+        raise RuntimeError("Another test error")
+    except Exception as exc:
+        record: TracebackRecord = TracebackRecord.from_exception(exc, job_id)
+    now: datetime = datetime.now(UTC)
+
+    assert record.timestamp <= now
+    diff: float = (now - record.timestamp).total_seconds()
+    assert diff < 5  # Ensure the recorded timestamp is recent
+
+
+def test_model_dump() -> None:
+    job_id: JobId = JobId(789)
+    additional: dict[str, object] = {"key": "value"}
+    try:
+        raise KeyError("Missing key")
+    except Exception as exc:
+        record: TracebackRecord = TracebackRecord.from_exception(exc, job_id, additional)
+    record_dict: dict[str, Any] = record.model_dump()
+    expected_keys: set[str] = {
+        "job_id",
+        "timestamp",
+        "exception_type",
+        "exception_message",
+        "traceback",
+        "additional_context",
+    }
+    assert set(record_dict.keys()) == expected_keys
+    assert record_dict["job_id"] == job_id
+    assert isinstance(record_dict["timestamp"], datetime)
+    assert record_dict["additional_context"] == additional
+
+
+def test_default_additional_context() -> None:
+    job_id: JobId = JobId(1)
+    try:
+        raise Exception("Generic error")
+    except Exception as exc:
+        record: TracebackRecord = TracebackRecord.from_exception(exc, job_id)
+    assert record.additional_context is None
 
 
 def test_nul_is_spelled_out_wherever_it_appears() -> None:
@@ -37,6 +84,21 @@ def test_nul_is_spelled_out_wherever_it_appears() -> None:
         "n": 1,
     }
     assert "\\u0000" not in record.model_dump_json()
+
+
+def test_lone_surrogate_is_spelled_out() -> None:
+    """The JSON holds a lone surrogate as a backslash escape."""
+    text = "open /tmp/\udcff"
+    try:
+        raise ValueError(text)
+    except ValueError as exc:
+        record = TracebackRecord.from_exception(exc, JobId(1), {"reason": text})
+
+    dumped = json.loads(record.model_dump_json())
+
+    assert dumped["exception_message"] == "open /tmp/\\udcff"
+    assert dumped["additional_context"] == {"reason": "open /tmp/\\udcff"}
+    assert "open /tmp/\\udcff" in dumped["traceback"]
 
 
 async def test_lone_surrogate_does_not_hold_back_the_job_end(
