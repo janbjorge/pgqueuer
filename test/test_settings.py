@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
+from pgqueuer.adapters.persistence import qb
 from pgqueuer.adapters.persistence.queries import Queries, SyncQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.completion import CompletionWatcher
@@ -106,6 +107,29 @@ def test_qualified_names_without_schema_are_bare() -> None:
 
 
 @pytest.mark.usefixtures("clean_connection_env")
+def test_connection_settings_defaults() -> None:
+    settings = ConnectionSettings()
+    assert settings.dsn is None
+    assert settings.pool_min_size == 1
+    assert settings.pool_max_size == 5
+    assert settings.connect_timeout is None
+    assert settings.application_name is None
+
+
+@pytest.mark.usefixtures("clean_connection_env")
+def test_connection_settings_reads_pgqueuer_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PGQUEUER_POOL_MIN_SIZE", "2")
+    monkeypatch.setenv("PGQUEUER_POOL_MAX_SIZE", "9")
+    monkeypatch.setenv("PGQUEUER_CONNECT_TIMEOUT", "4.5")
+    monkeypatch.setenv("PGQUEUER_APPLICATION_NAME", "pgq-env")
+    settings = ConnectionSettings()
+    assert settings.pool_min_size == 2
+    assert settings.pool_max_size == 9
+    assert settings.connect_timeout == 4.5
+    assert settings.application_name == "pgq-env"
+
+
+@pytest.mark.usefixtures("clean_connection_env")
 def test_connection_settings_accepts_dsn_by_field_name() -> None:
     # Requires populate_by_name=True: without it the init kwarg would be
     # swallowed by extra="ignore" because the field has a validation_alias.
@@ -142,6 +166,14 @@ def test_sync_queries_uses_passed_settings() -> None:
     settings = DBSettings(prefix="billing_")
     q = SyncQueries(InMemoryDriver(), settings)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     assert q.qbq.settings is settings
+
+
+@pytest.mark.parametrize("make", [Queries, InMemoryQueries])
+@pytest.mark.usefixtures("clean_connection_env")
+def test_builders_are_not_constructor_arguments(make: Callable[..., object]) -> None:
+    """Separate builders could disagree on names; settings= is the one input."""
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        make(InMemoryDriver(), qbe=qb.QueryBuilderEnvironment(DBSettings()))
 
 
 @pytest.mark.usefixtures("clean_connection_env")

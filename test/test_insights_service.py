@@ -186,6 +186,10 @@ class TestInsightsService:
         await service.throughput()
         assert await service.unaggregated_log_count() == 0
 
+    async def test_schema_info_lists_tables(self, queries: InMemoryQueries) -> None:
+        tables = await InsightsService(queries).schema_info()
+        assert len(tables) == 4
+
 
 class TestSparklineBuckets:
     def test_empty_series(self) -> None:
