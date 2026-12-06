@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+import asyncpg
 import pytest
 
 from pgqueuer.adapters.persistence.query_helpers import cell
@@ -35,6 +37,22 @@ async def test_upgrade_releases_its_lock(apgdriver: AsyncpgDriver) -> None:
     await Queries(apgdriver).upgrade()
 
     assert await advisory_locks_held(apgdriver, settings) == 0
+
+
+async def test_upgrade_waits_while_another_session_holds_the_lock(
+    apgdriver: AsyncpgDriver, dsn: str
+) -> None:
+    key = advisory_key(DBSettings())
+    async with (
+        asyncpg.create_pool(dsn=dsn, min_size=1, max_size=1) as pool,
+        pool.acquire() as holder,
+    ):
+        await holder.execute("SELECT pg_advisory_lock($1)", key)
+        upgrade = asyncio.create_task(Queries(apgdriver).upgrade())
+        await asyncio.sleep(0.5)
+        assert not upgrade.done()
+        await holder.execute("SELECT pg_advisory_unlock($1)", key)
+    await upgrade
 
 
 async def test_the_lock_is_released_when_planning_refuses(apgdriver: AsyncpgDriver) -> None:

@@ -1047,3 +1047,15 @@ async def test_database_retry_executor_chains_cause() -> None:
 
     assert len(captured_cause) == 1
     assert captured_cause[0] is original
+
+
+async def test_retry_with_delay_defers_dequeue_postgres(apgdriver: AsyncpgDriver) -> None:
+    q = Queries(apgdriver)
+    await q.enqueue("ep", b"x", priority=0)
+    ep_params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
+    qm_id = QueueManagerId(uuid.uuid4())
+    (job,) = await q.dequeue(10, ep_params, qm_id, None, timedelta(seconds=30))
+
+    await q.retry_job(job, timedelta(hours=1), None)
+
+    assert await q.dequeue(10, ep_params, qm_id, None, timedelta(seconds=30)) == []

@@ -152,15 +152,14 @@ async def test_inmemory_requeue_resets_attempts(queries: InMemoryQueries) -> Non
 
 
 async def test_inmemory_requeue_ignores_non_failed(queries: InMemoryQueries) -> None:
-    """requeue_jobs only affects jobs with status='failed'."""
+    """requeue_jobs leaves a picked job picked."""
     await queries.enqueue("ep", b"payload", priority=1)
     qm_id = QueueManagerId(uuid.uuid4())
     jobs = await queries.dequeue(
         10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
     )
     await queries.requeue_jobs([jobs[0].id])
-    failed = await queries.list_failed_jobs()
-    assert len(failed) == 0
+    assert [(s.status, s.count) for s in await queries.queue_size()] == [("picked", 1)]
 
 
 async def test_inmemory_requeue_of_failed_job_with_live_dedupe_key_raises(
