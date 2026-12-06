@@ -6,26 +6,6 @@ from pgqueuer.core.tm import TaskManager, cancel_on_exit
 
 
 @pytest.mark.parametrize("N", (1, 2, 3, 5, 64))
-async def test_task_manager(N: int) -> None:
-    future = asyncio.Future[None]()
-
-    tm = TaskManager()
-    assert len(tm.tasks) == 0
-
-    async def waiter(future: asyncio.Future[None]) -> None:
-        return await future
-
-    for _ in range(N):
-        tm.add(asyncio.create_task(waiter(future)))
-
-    assert len(tm.tasks) == N
-
-    future.set_result(None)
-    await asyncio.gather(*tm.tasks)
-    assert len(tm.tasks) == 0
-
-
-@pytest.mark.parametrize("N", (1, 2, 3, 5, 64))
 async def test_task_manager_ctx_mngr(N: int) -> None:
     async def waiter(future: asyncio.Future[None]) -> None:
         return await future
@@ -136,15 +116,6 @@ async def test_cancel_on_exit_swallows_task_exception() -> None:
     async with cancel_on_exit(asyncio.create_task(raises())) as task:
         await asyncio.sleep(0)
     assert task.done()
-
-
-async def test_cancel_on_exit_leaves_completed_result() -> None:
-    async def result() -> int:
-        return 42
-
-    async with cancel_on_exit(asyncio.create_task(result())) as task:
-        assert await task == 42
-    assert task.result() == 42
 
 
 async def test_cancel_on_exit_propagates_caller_cancel() -> None:

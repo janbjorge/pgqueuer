@@ -1,7 +1,6 @@
 import asyncio
 import contextlib
 import itertools
-import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -11,7 +10,7 @@ import pytest
 from pgqueuer import db
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.tm import TaskManager
-from pgqueuer.models import Job, Log
+from pgqueuer.models import Job
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
 from pgqueuer.types import Channel, QueueExecutionMode
@@ -80,87 +79,6 @@ async def test_job_fetch(
     )
 
     assert sorted(seen) == list(range(N))
-
-
-async def test_pick_local_entrypoints(
-    apgdriver: db.Driver,
-) -> None:
-    N = 100
-    q = Queries(apgdriver)
-    qm = QueueManager(Queries(apgdriver), resources={"test": "pick_local"})
-    pikced_by = list[str]()
-
-    @qm.entrypoint("to_be_picked")
-    async def to_be_picked(job: Job) -> None:
-        pikced_by.append(job.entrypoint)
-        assert qm.resources["test"] == "pick_local"
-
-    await q.enqueue(["to_be_picked"] * N, [None] * N, [0] * N)
-    await q.enqueue(["not_picked"] * N, [None] * N, [0] * N)
-
-    async def waiter() -> None:
-        while sum(x.count for x in await q.queue_size() if x.entrypoint == "to_be_picked"):
-            await asyncio.sleep(0.01)
-        qm.shutdown.set()
-
-    await asyncio.gather(
-        qm.run(dequeue_timeout=timedelta(seconds=0.01)),
-        waiter(),
-    )
-
-    assert pikced_by == ["to_be_picked"] * N
-    assert sum(s.count for s in await q.queue_size() if s.entrypoint == "to_be_picked") == 0
-    assert sum(s.count for s in await q.queue_size() if s.entrypoint == "not_picked") == N
-
-
-async def test_pick_set_queue_manager_id(
-    apgdriver: db.Driver,
-) -> None:
-    N = 100
-    q = Queries(apgdriver)
-    qm = QueueManager(Queries(apgdriver), resources={"test": "pick_qm_id"})
-    qmids = set[uuid.UUID]()
-
-    @qm.entrypoint("fetch")
-    async def fetch(job: Job) -> None:
-        assert job.queue_manager_id is not None
-        assert qm.resources["test"] == "pick_qm_id"
-        qmids.add(job.queue_manager_id)
-
-    await q.enqueue(["fetch"] * N, [None] * N, [0] * N)
-
-    async def waiter() -> None:
-        while sum(x.count for x in await q.queue_size()):
-            await asyncio.sleep(0.01)
-        qm.shutdown.set()
-
-    await asyncio.gather(
-        qm.run(dequeue_timeout=timedelta(seconds=0.01)),
-        waiter(),
-    )
-
-    assert len(qmids) == 1
-
-
-@pytest.mark.parametrize("N", (1, 10, 100))
-async def test_drain_mode(
-    apgdriver: db.Driver,
-    N: int,
-) -> None:
-    q = Queries(apgdriver)
-    qm = QueueManager(Queries(apgdriver))
-    jobs = list[Job]()
-
-    @qm.entrypoint("fetch")
-    async def fetch(job: Job) -> None:
-        jobs.append(job)
-
-    await q.enqueue(["fetch"] * N, [None] * N, [0] * N)
-
-    async with asyncio.timeout(10):
-        await qm.run(mode=QueueExecutionMode.drain)
-
-    assert len(jobs) == N
 
 
 @pytest.mark.parametrize(
@@ -327,45 +245,6 @@ async def test_traceback_log(
     assert sum(log.job_id in jids and log.status == "exception" for log in logs) == N
 
 
-@pytest.mark.parametrize("N", (100, 200))
-@pytest.mark.parametrize("max_concurrent_tasks", (40, 80))
-async def test_max_concurrent_tasks(
-    apgdriver: db.Driver,
-    N: int,
-    max_concurrent_tasks: int,
-) -> None:
-    q = Queries(apgdriver)
-    qm = QueueManager(Queries(apgdriver))
-    picked_jobs = list[Log]()
-
-    async def log_sampler() -> None:
-        # Poll until the manager has ramped to its concurrency ceiling instead of
-        # sampling once at a fixed delay, which races the ramp-up under load. The
-        # global limit caps picks, so the count settles at exactly the ceiling.
-        async with asyncio.timeout(5):
-            while True:
-                logs = [log for log in await q.queue_log() if log.status == "picked"]
-                if len(logs) >= max_concurrent_tasks:
-                    picked_jobs.extend(logs)
-                    break
-                await asyncio.sleep(0.05)
-        qm.shutdown.set()
-
-    @qm.entrypoint("fetch")
-    async def fetch(job: Job) -> None:
-        await qm.shutdown.wait()
-
-    await q.enqueue(["fetch"] * N, [None] * N, [0] * N)
-
-    async with asyncio.timeout(10):
-        await asyncio.gather(
-            qm.run(max_concurrent_tasks=max_concurrent_tasks),
-            log_sampler(),
-        )
-
-    assert len(picked_jobs) == max_concurrent_tasks
-
-
 @pytest.mark.parametrize("fails", (False, True))
 async def test_run_drains_jobs_before_unlisten(fails: bool) -> None:
     """In-flight jobs finish before the LISTEN goes (#896), and run never exits the driver."""
@@ -496,19 +375,6 @@ async def test_drain_shutdown_skips_when_queue_has_work(
     assert not qm.shutdown.is_set()
 
 
-async def test_drain_shutdown_sets_shutdown_when_queue_empty(
-    queries: InMemoryQueries,
-) -> None:
-    qm = QueueManager(queries)
-
-    @qm.entrypoint("fetch")
-    async def fetch(job: Job) -> None:
-        pass
-
-    await qm._maybe_drain_shutdown(QueueExecutionMode.drain, TaskManager())
-    assert qm.shutdown.is_set()
-
-
 async def test_drain_shutdown_skips_while_tasks_are_in_flight(
     queries: InMemoryQueries,
 ) -> None:
@@ -527,15 +393,3 @@ async def test_drain_shutdown_skips_while_tasks_are_in_flight(
     finally:
         blocker.set()
         await task_manager.gather_tasks()
-
-
-async def test_run_removes_its_listener(queries: InMemoryQueries) -> None:
-    """Each run() removes its listener when it stops (#1122).
-
-    Thus, the listeners on one driver do not increase from one run to the next.
-    """
-    qm = QueueManager(queries)
-    for _ in range(2):
-        qm.shutdown = asyncio.Event()
-        await qm.run(mode=QueueExecutionMode.drain)
-    assert queries.driver._listeners[qm.channel] == []

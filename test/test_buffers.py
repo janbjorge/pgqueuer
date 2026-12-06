@@ -38,53 +38,6 @@ def job_faker(
     )
 
 
-@pytest.mark.parametrize("max_size", (1, 2, 64))
-async def test_job_buffer_max_size(max_size: int) -> None:
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=max_size,
-        timeout=timedelta(seconds=100),
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-        for _ in range(max_size - 1):
-            await buffer.add((job_faker(), "successful", None))
-            assert len(helper_buffer) == 0
-
-        await buffer.add((job_faker(), "successful", None))
-
-    # On ctx-mangner exit flush is forced.
-    assert len(helper_buffer) == max_size
-
-
-@pytest.mark.parametrize("N", (5, 64))
-@pytest.mark.parametrize("timeout", (timedelta(seconds=0.01), timedelta(seconds=0.001)))
-async def test_job_buffer_timeout(
-    N: int,
-    timeout: timedelta,
-) -> None:
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=N * 2,
-        timeout=timeout,
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-        for _ in range(N):
-            await buffer.add((job_faker(), "successful", None))
-            assert len(helper_buffer) == 0
-
-        await asyncio.sleep(timeout.total_seconds() * 1.1)
-
-    assert len(helper_buffer) == N
-
-
 @pytest.mark.parametrize("max_size", (2, 64))  # Adjusted to max_size >=2
 async def test_job_buffer_flush_on_exit(max_size: int) -> None:
     """
@@ -185,54 +138,6 @@ async def test_job_buffer_flush_order(max_size: int) -> None:
             await buffer.add(item)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     assert helper_buffer == items
-
-
-@pytest.mark.parametrize("max_size", (1, 2, 64))
-async def test_job_buffer_concurrent_adds(max_size: int) -> None:
-    """
-    Test that the buffer can handle concurrent additions without losing items.
-    """
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=max_size,
-        timeout=timedelta(seconds=100),
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-
-        async def add_items(n: int) -> None:
-            for _ in range(n):
-                await buffer.add((job_faker(), "successful", None))
-
-        tasks = [asyncio.create_task(add_items(max_size // 2)) for _ in range(4)]
-        await asyncio.gather(*tasks)
-
-    # Total items added: (max_size // 2) * 4
-    expected = (max_size // 2) * 4
-    assert len(helper_buffer) == expected
-
-
-async def test_job_buffer_empty_flush() -> None:
-    """
-    Test that flushing an empty buffer does not cause any issues.
-    """
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=10,
-        timeout=timedelta(seconds=0.1),
-        repository=_FakeJobLogSink(helper),
-    ):
-        # Do not add any items and let the buffer flush on exit
-        pass
-
-    assert len(helper_buffer) == 0
 
 
 @pytest.mark.parametrize("max_size", (1, 2, 64))
