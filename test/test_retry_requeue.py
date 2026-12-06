@@ -17,7 +17,7 @@ from pgqueuer.core.executors import (
 )
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
-from pgqueuer.domain.errors import RetryRequested
+from pgqueuer.domain.errors import RetryException, RetryRequested
 from pgqueuer.domain.models import Context, Job, TracebackRecord
 from pgqueuer.domain.types import (
     JobId,
@@ -25,6 +25,23 @@ from pgqueuer.domain.types import (
     QueueExecutionMode,
 )
 from pgqueuer.queries import Queries
+
+# ---------------------------------------------------------------------------
+# RetryRequested exception
+# ---------------------------------------------------------------------------
+
+
+def test_retry_requested_default_delay() -> None:
+    exc = RetryRequested()
+    assert exc.delay == timedelta(0)
+    assert exc.reason is None
+    assert str(exc) == "Retry requested"
+
+
+def test_retry_requested_is_retry_exception() -> None:
+    exc = RetryRequested()
+    assert isinstance(exc, RetryException)
+
 
 # ---------------------------------------------------------------------------
 # QueueManager integration — InMemory
