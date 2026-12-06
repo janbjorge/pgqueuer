@@ -21,6 +21,7 @@ from pgqueuer.db import (
     AsyncpgPoolDriver,
     Driver,
     PsycopgDriver,
+    SyncDriver,
     SyncPsycopgDriver,
 )
 from pgqueuer.models import TracebackRecord
@@ -205,6 +206,16 @@ async def test_log_rows_with_a_traceback_read_back(
         ]
         assert from_queue_log.traceback == from_exception_logs.traceback == record
         assert from_history.traceback == record
+
+
+async def test_recovery_after_failed_sql_sync(
+    pgdriver: SyncDriver,
+) -> None:
+    with pytest.raises(Exception, match="syntax error"):
+        pgdriver.fetch("SELECT 1 WHERE")
+
+    result = pgdriver.fetch("SELECT 1 as one")
+    assert result == [{"one": 1}]
 
 
 async def test_no_autocommit_raises(dsn: str) -> None:
