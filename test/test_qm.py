@@ -81,6 +81,37 @@ async def test_job_fetch(
     assert sorted(seen) == list(range(N))
 
 
+async def test_pick_local_entrypoints(
+    apgdriver: db.Driver,
+) -> None:
+    N = 100
+    q = Queries(apgdriver)
+    qm = QueueManager(Queries(apgdriver), resources={"test": "pick_local"})
+    pikced_by = list[str]()
+
+    @qm.entrypoint("to_be_picked")
+    async def to_be_picked(job: Job) -> None:
+        pikced_by.append(job.entrypoint)
+        assert qm.resources["test"] == "pick_local"
+
+    await q.enqueue(["to_be_picked"] * N, [None] * N, [0] * N)
+    await q.enqueue(["not_picked"] * N, [None] * N, [0] * N)
+
+    async def waiter() -> None:
+        while sum(x.count for x in await q.queue_size() if x.entrypoint == "to_be_picked"):
+            await asyncio.sleep(0.01)
+        qm.shutdown.set()
+
+    await asyncio.gather(
+        qm.run(dequeue_timeout=timedelta(seconds=0.01)),
+        waiter(),
+    )
+
+    assert pikced_by == ["to_be_picked"] * N
+    assert sum(s.count for s in await q.queue_size() if s.entrypoint == "to_be_picked") == 0
+    assert sum(s.count for s in await q.queue_size() if s.entrypoint == "not_picked") == N
+
+
 @pytest.mark.parametrize(
     ("max_concurrent_tasks", "batch_size", "expected"),
     (

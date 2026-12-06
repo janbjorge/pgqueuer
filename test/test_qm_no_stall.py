@@ -14,9 +14,11 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+import asyncpg
+
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.tm import TaskManager
-from pgqueuer.db import Driver
+from pgqueuer.db import AsyncpgDriver, Driver
 from pgqueuer.domain.errors import RetryRequested
 from pgqueuer.models import Job
 from pgqueuer.ports import RepositoryPort
@@ -120,6 +122,37 @@ async def test_budget_retry_refills_slot(apgdriver: Driver) -> None:
 
 async def test_budget_retry_refills_slot_inmemory() -> None:
     await freed_budget_slot_is_refilled(InMemoryQueries(driver=InMemoryDriver()), retry)
+
+
+async def test_entrypoint_slot_freed_on_one_worker_is_refilled(apgdriver: Driver, dsn: str) -> None:
+    connection = await asyncpg.connect(dsn=dsn)
+    try:
+        qa, qb = Queries(apgdriver), Queries(AsyncpgDriver(connection))
+        a, b = QueueManager(qa), QueueManager(qb)
+        gate = Gate()
+        for qm in (a, b):
+            qm.entrypoint("ep", concurrency_limit=1)(gate.enter)
+
+        b_idle = asyncio.Event()
+        dequeue = qb.dequeue
+
+        async def idle_dequeue(**kwargs: Any) -> list[Job]:
+            jobs = await dequeue(**kwargs)
+            if not jobs:
+                b_idle.set()
+            return jobs
+
+        await qa.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
+        with patch.object(qb, "dequeue", idle_dequeue):
+            async with guard(), worker(a, gate):
+                await gate.started.get()
+                async with worker(b, gate):
+                    # B found the slot taken and heads for its wait.
+                    await b_idle.wait()
+                    gate.finish.release()
+                    await gate.started.get()
+    finally:
+        await connection.close()
 
 
 async def notice_racing_the_probe_is_kept(q: RepositoryPort, driver: Driver) -> None:
