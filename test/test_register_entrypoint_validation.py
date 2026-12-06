@@ -31,6 +31,13 @@ def test_non_integer_concurrency_limit_is_rejected() -> None:
         qm.entrypoint("ep", concurrency_limit="5")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
+def test_boolean_concurrency_limit_is_accepted_today() -> None:
+    """bool is an int subclass, so True (== 1) is accepted; pin the behaviour."""
+    qm = _qm()
+    qm.entrypoint("flag", concurrency_limit=True)(_handler)
+    assert "flag" in qm.entrypoint_registry
+
+
 def test_negative_concurrency_limit_is_rejected() -> None:
     qm = _qm()
     with pytest.raises(ValueError, match="greater or eq"):
