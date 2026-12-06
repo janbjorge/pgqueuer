@@ -4,10 +4,13 @@ Issue #1256 removes redundant tests. Each removal PR runs this tool from the rep
 root, for its removed tests and their covers::
 
     uv run python tools/fault_check.py --spec spec.json --base origin/main \
-        --out report.json --md report.md [--jobs 4] [--max-mutants 25] \
+        --out report.json --md report.md [--head HEAD] [--jobs 4] [--max-mutants 25] \
         [--checks 1,2,3,4,5] [--keep-scratch]
 
---base is a git ref where the removed tests still exist. The spec::
+--base is a git ref where the removed tests still exist. --head is the PR. In
+test/, the diff from base to head may only delete files, whole statements and
+class members, and change imports. Else the tool stops with exit code 2, since
+the checks run the kept tests as the base has them. The spec::
 
     {
       "removed": [{"id": "test/test_queries.py::test_queries_put",
@@ -20,7 +23,7 @@ root, for its removed tests and their covers::
 A cover is a node id or a test file. Empty covers mean the kept tests in the file
 of the removed test. "faults": null selects the built-in SQL and race faults. A
 list of {"name", "file", "old", "new", "count"} replaces them. Items with the same
-name form one fault.
+name form one fault. Each race id must name a test of the base.
 
 The checks, from the issue section "Checks for each PR":
 
@@ -28,7 +31,8 @@ The checks, from the issue section "Checks for each PR":
    test of the run runs.
 2. Differential mutation: mutants on the lines that a removed test runs. A
    survivor is a mutant that the removed test detects and no cover detects.
-3. SQL and race faults, with the same rule.
+3. SQL and race faults, with the same rule. In checks 2 and 3, when one cover
+   alone detects a fault, it runs once more under the fault and must fail again.
 4. When only race covers detect a fault, they run 20 more times. They must fail
    each time.
 5. Each kept race test runs 50 times on clean code. It must pass each time.
@@ -60,6 +64,7 @@ import tempfile
 import threading
 import time
 import traceback
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import TracebackType
@@ -83,6 +88,10 @@ SCOPE_NOTE = (
     "Thus it can show too many lost lines, but not too few. "
     "Checks 1 and 2 use only the body of a removed test, not its setup or teardown. "
     "A session fixture runs in the setup of the first test."
+)
+HAND_NOTE = (
+    "Mutants do not cover string constants (SQL text), dataclass flags or exception chaining; "
+    "review those removals by hand."
 )
 
 # Loaded into each pytest run with -p. It records outcomes as JSON lines, checks
@@ -720,6 +729,39 @@ def git(*args: str) -> subprocess.CompletedProcess[bytes]:
         raise ToolError(f"git {' '.join(args)}: {exc.stderr.decode().strip()}") from exc
 
 
+def kept_statements(source: str) -> list[str]:
+    """The statements of a test module, imports left out. A class counts by its members."""
+    dumps: list[str] = []
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        if isinstance(node, ast.ClassDef):
+            members, node.body = node.body, []
+            dumps += [f"{node.name}: {ast.dump(member)}" for member in members]
+        dumps.append(ast.dump(node))
+    return dumps
+
+
+def check_only_removals(base: str, head: str) -> None:
+    """Stop unless each statement that *head* has in test/ is in *base* as it is.
+
+    The checks run the kept tests as the base has them, so a changed kept test would
+    go unchecked.
+    """
+    fork = git("merge-base", base, head).stdout.decode().strip()
+    diff = git("diff", "--name-status", "--no-renames", fork, head, "--", "test")
+    for line in diff.stdout.decode().splitlines():
+        status, path = line.split("\t")
+        if status == "D":
+            continue
+        if not path.endswith(".py"):
+            raise ToolError(f"{path}: {head} adds or changes a file that is not Python")
+        old = "" if status == "A" else git("show", f"{fork}:{path}").stdout.decode()
+        new = git("show", f"{head}:{path}").stdout.decode()
+        if Counter(kept_statements(new)) - Counter(kept_statements(old)):
+            raise ToolError(f"{path}: {head} adds or changes code, not only tests and imports")
+
+
 class Records(NamedTuple):
     failed: dict[str, bool]
     origin: str | None
@@ -998,6 +1040,15 @@ def ranges(numbers: set[int]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def detections(ran: frozenset[str], run: Run, removed: frozenset[str]) -> frozenset[str]:
+    """The tests of *ran* whose outcome differs from the clean run.
+
+    A test with no outcome broke at import and so detects the fault. After a stopped
+    run, it counts as a detection for a removed test only, the safe side.
+    """
+    return frozenset(n for n in ran if run.failed.get(n, run.complete or n in removed))
+
+
 class FaultCheck:
     def __init__(
         self, spec: Spec, runner: Runner, checks: frozenset[int], max_mutants: int
@@ -1013,7 +1064,7 @@ class FaultCheck:
         self.baseline: list[str] = []
         self.member_cache: dict[str, frozenset[str]] = {}
         self.facts: dict[str, CoverageFacts] = {}
-        self.notes = [SCOPE_NOTE]
+        self.notes = [SCOPE_NOTE, HAND_NOTE]
 
     def is_cover(self, nodeid: str, item: Removed) -> bool:
         return matches_any(nodeid, item.covers) and not matches_any(nodeid, self.removed_ids)
@@ -1036,7 +1087,7 @@ class FaultCheck:
 
     def start(self) -> None:
         """Run the clean baseline and, for checks 1 and 2, the coverage run."""
-        jobs = [Job("baseline", self.all_targets, {})]
+        jobs = [Job("baseline", unique([*self.all_targets, *self.spec.race]), {})]
         if self.checks & {1, 2}:
             files = unique(target.split("::")[0] for target in self.all_targets)
             jobs.append(Job("coverage", files, {}, coverage=True))
@@ -1051,6 +1102,9 @@ class FaultCheck:
             for cover in item.covers:
                 if not self.members(cover) - self.members(*self.removed_ids):
                     raise ToolError(f"cover {cover} of {item.id} has no kept test in the base")
+        for race in self.spec.race:
+            if not self.members(race):
+                raise ToolError(f"race test {race} does not exist in the base")
         if len(runs) > 1:
             if runs[1].returncode != 0:
                 self.notes.append("Some tests failed in the coverage run. Check 1 can be wrong.")
@@ -1156,12 +1210,48 @@ class FaultCheck:
             repeats.append(Repeat(outcomes[index].probe.name, failures))
         return confirmed, repeats
 
+    def lone_hits(self, item: Removed, detected: frozenset[str]) -> frozenset[str]:
+        """The cover of *item* that detects, when it is the only one and check 4 skips it."""
+        hits = detected & self.cover_tests(item)
+        if len(hits) != 1 or (4 in self.checks and self.race_hits(item, detected)):
+            return frozenset()
+        return hits
+
+    def confirm_lone(self, outcomes: list[Outcome]) -> dict[int, set[str]]:
+        """Run each lone detecting cover once more under its fault. It must fail again."""
+        rerun: dict[int, set[str]] = {}
+        for index, (probe, _, detected) in enumerate(outcomes):
+            for item in probe.removed:
+                if detected & self.members(item.id):
+                    rerun.setdefault(index, set()).update(self.lone_hits(item, detected))
+        rerun = {index: tests for index, tests in rerun.items() if tests}
+        jobs = [
+            Job(
+                f"rerun: {outcomes[index].probe.name}",
+                tuple(sorted(tests)),
+                outcomes[index].probe.job.patch,
+            )
+            for index, tests in rerun.items()
+        ]
+        runs = self.runner.run_all(jobs)
+        confirmed = {
+            index: {t for t in tests if run.failed.get(t, run.complete)}
+            for (index, tests), run in zip(rerun.items(), runs, strict=True)
+        }
+        if rerun:
+            again = sum(map(len, confirmed.values()))
+            self.notes.append(
+                f"{len(rerun)} lone cover hits ran once more; {again} of them failed again."
+            )
+        return confirmed
+
     def row(
         self,
         item: Removed,
         outcomes: list[Outcome],
         confirmed: dict[int, set[str]],
         unstable: dict[str, int],
+        lone: dict[int, set[str]],
     ) -> Row:
         mutants_run = mutants_detected = 0
         survivors: list[Mutant] = []
@@ -1176,6 +1266,8 @@ class FaultCheck:
             hits = detected & self.cover_tests(item)
             if 4 in self.checks and self.race_hits(item, detected):
                 hits &= confirmed.get(index, set())
+            elif self.lone_hits(item, detected):
+                hits &= lone.get(index, set())
             if probe.mutant is not None:
                 mutants_run += 1
                 mutants_detected += detects
@@ -1220,8 +1312,7 @@ class FaultCheck:
         )
 
     def run(self, base: str, commit: str, started: float) -> Report:
-        if self.checks - {5}:
-            self.start()
+        self.start()
         probes = (self.mutant_probes() if 2 in self.checks else []) + (
             self.fault_probes() if 3 in self.checks else []
         )
@@ -1231,17 +1322,14 @@ class FaultCheck:
         removed = self.members(*self.removed_ids)
         for probe, run in zip(probes, runs, strict=False):
             ran = self.expected(probe.job)
-            # A test with no outcome broke at import and so detects the fault. After a
-            # stopped run, it counts as a detection for a removed test only, the safe side.
-            missing = {n: run.complete or n in removed for n in ran}
-            detected = frozenset(n for n in ran if run.failed.get(n, missing[n]))
-            outcomes.append(Outcome(probe, ran, detected))
+            outcomes.append(Outcome(probe, ran, detections(ran, run, removed)))
             if not run.complete:
                 self.notes.append(
                     f"The run for {probe.name} stopped after {RUN_TIMEOUT_SECONDS} s. "
                     "A test that did not run counts as a detection for a removed test only."
                 )
         confirmed, repeats = self.confirm_races(outcomes) if 4 in self.checks else ({}, [])
+        lone = self.confirm_lone(outcomes)
         stability_runs = runs[len(probes) :]
         seen = sorted({nodeid for run in stability_runs for nodeid in run.failed})
         failures = {n: sum(run.failed.get(n, True) for run in stability_runs) for n in seen}
@@ -1252,7 +1340,9 @@ class FaultCheck:
             checks=self.checks,
             max_mutants=self.max_mutants,
             baseline_tests=len(self.baseline),
-            rows=[self.row(item, outcomes, confirmed, unstable) for item in self.spec.removed],
+            rows=[
+                self.row(item, outcomes, confirmed, unstable, lone) for item in self.spec.removed
+            ],
             outcomes=outcomes,
             repeats=repeats,
             race_tests=stability[0].targets if stability else (),
@@ -1424,6 +1514,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--base", required=True, help="git ref where the removed tests still exist")
     parser.add_argument("--out", type=Path, required=True, help="JSON report path")
     parser.add_argument("--md", type=Path, required=True, help="Markdown report path")
+    parser.add_argument("--head", default="HEAD", help="git ref of the PR that removes the tests")
     parser.add_argument("--jobs", type=int, default=4, help="parallel pytest runs")
     parser.add_argument("--max-mutants", type=int, default=25, help="mutants per removed test")
     parser.add_argument("--checks", default="1,2,3,4,5", help="checks to run, from 1 to 5")
@@ -1451,6 +1542,7 @@ def execute(args: argparse.Namespace) -> int:
             "set EXTERNAL_POSTGRES_DSN, or each pytest run starts its own Postgres container"
         )
     spec = load_spec(args.spec)
+    check_only_removals(args.base, args.head)
     commit = git("rev-parse", "--verify", f"{args.base}^{{commit}}").stdout.decode().strip()
     with Runner(commit, args.jobs, keep=args.keep_scratch) as runner:
         report = FaultCheck(spec, runner, checks, args.max_mutants).run(args.base, commit, started)
