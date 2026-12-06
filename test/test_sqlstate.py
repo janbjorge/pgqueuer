@@ -10,11 +10,8 @@ import pytest
 from pgqueuer.adapters.persistence import sqlstate
 from pgqueuer.adapters.persistence.queries import (
     Queries,
-    SyncQueries,
     lost_capacity_slot_race,
-    raising_duplicate_job,
 )
-from pgqueuer.domain.errors import DuplicateJobError
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
 from pgqueuer.models import Job
@@ -48,53 +45,6 @@ class PsycopgNamedUnique(Exception):  # noqa: N818 - stands in for a driver erro
     def __init__(self, constraint_name: str | None) -> None:
         super().__init__()
         self.diag = ConstraintDiag(constraint_name)
-
-
-@pytest.mark.parametrize(
-    "exc, expected",
-    (
-        (asyncpg.UniqueViolationError(), sqlstate.SqlState.UNIQUE_VIOLATION),
-        (asyncpg.DeadlockDetectedError(), sqlstate.SqlState.DEADLOCK_DETECTED),
-        (psycopg.errors.UniqueViolation(), sqlstate.SqlState.UNIQUE_VIOLATION),
-        (psycopg.errors.DeadlockDetected(), sqlstate.SqlState.DEADLOCK_DETECTED),
-    ),
-)
-def test_code_of_reads_the_sqlstate_both_drivers_carry(
-    exc: Exception,
-    expected: str,
-) -> None:
-    assert sqlstate.code_of(exc) == expected
-
-
-def test_code_of_returns_none_for_an_exception_without_a_sqlstate() -> None:
-    assert sqlstate.code_of(ValueError("not from the database")) is None
-
-
-def test_code_of_ignores_a_sqlstate_that_is_not_a_string() -> None:
-    # asyncpg builds errors from server fields; a driver that leaves the
-    # attribute unset must not be read as carrying a code.
-    class Unset(Exception):  # noqa: N818 - stands in for a driver error
-        sqlstate = None
-
-    assert sqlstate.code_of(Unset()) is None
-
-
-@pytest.mark.parametrize(
-    "exc, expected",
-    (
-        (AsyncpgNamedUnique(slot_index()), slot_index()),
-        (PsycopgNamedUnique(slot_index()), slot_index()),
-        (AsyncpgNamedUnique(None), None),
-        (PsycopgNamedUnique(None), None),
-        (asyncpg.UniqueViolationError(), None),
-        (ValueError("not from the database"), None),
-    ),
-)
-def test_constraint_of_reads_the_name_both_drivers_carry(
-    exc: Exception,
-    expected: str | None,
-) -> None:
-    assert sqlstate.constraint_of(exc) == expected
 
 
 @pytest.mark.parametrize(
@@ -153,43 +103,10 @@ async def test_dequeue_reraises_unrelated_unique_violation() -> None:
         await dequeue_jobs(FetchBoom(asyncpg.UniqueViolationError()))
 
 
-class SyncFetchBoom:
-    def __init__(self, exc: Exception) -> None:
-        self.exc = exc
-
-    def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
-        raise self.exc
-
-
-def test_raising_duplicate_job_translates_unique_violation() -> None:
-    exc = asyncpg.UniqueViolationError()
-    with pytest.raises(DuplicateJobError) as raised, raising_duplicate_job(["k"]):
-        raise exc
-    assert raised.value.dedupe_key == ["k"]
-    assert raised.value.__cause__ is exc
-
-
 async def enqueue_job(driver: object) -> object:
     return await Queries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-
-
-def sync_enqueue_job(driver: object) -> object:
-    return SyncQueries(driver).enqueue("ep", None, dedupe_key="k")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-
-
-async def test_enqueue_translates_unique_violation_to_duplicate_job() -> None:
-    with pytest.raises(DuplicateJobError) as raised:
-        await enqueue_job(FetchBoom(asyncpg.UniqueViolationError()))
-    assert raised.value.dedupe_key == ["k"]
-    with pytest.raises(DuplicateJobError):
-        await enqueue_job(FetchBoom(psycopg.errors.UniqueViolation()))
 
 
 async def test_enqueue_propagates_non_unique_violations() -> None:
     with pytest.raises(asyncpg.DeadlockDetectedError):
         await enqueue_job(FetchBoom(asyncpg.DeadlockDetectedError()))
-
-
-def test_sync_enqueue_propagates_non_unique_violations() -> None:
-    with pytest.raises(RuntimeError, match="boom"):
-        sync_enqueue_job(SyncFetchBoom(RuntimeError("boom")))

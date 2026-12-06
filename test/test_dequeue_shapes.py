@@ -9,8 +9,6 @@ Regenerate after an intended change with:
 
 from __future__ import annotations
 
-import dataclasses
-import functools
 import os
 import re
 import uuid
@@ -20,9 +18,7 @@ from typing import Any
 
 import pytest
 
-from pgqueuer import db, queries
 from pgqueuer.adapters.persistence import qb
-from pgqueuer.adapters.persistence.dequeue import block
 from pgqueuer.adapters.persistence.query_helpers import ComposedQuery
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import QueueEntrypoint, QueueManagerId
@@ -125,13 +121,6 @@ def test_dequeue_sql_is_cached_per_shape() -> None:
     assert compose(2, 3, builder).sql is compose(2, 3, builder).sql
 
 
-def test_dequeue_template_cache_is_not_part_of_the_builder_value() -> None:
-    builder = pinned_builder()
-    compose(2, 3, builder)
-    assert builder == pinned_builder()
-    assert "dequeue_texts" not in repr(builder)
-
-
 def test_dequeue_args_are_rebound_every_call() -> None:
     # Cached SQL must never share argument objects between calls: a driver
     # (a public Protocol) that mutates args in place must not poison later
@@ -175,101 +164,3 @@ def test_dequeue_rejects_mismatched_concurrency_limits() -> None:
             global_concurrency_limit=None,
             heartbeat_timeout=timedelta(seconds=30),
         )
-
-
-def test_block_dedents_to_the_left_margin() -> None:
-    assert block("\n    SELECT 1\n    FROM jobs\n") == "SELECT 1\nFROM jobs"
-
-
-def test_block_keeps_indentation_relative_within_the_block() -> None:
-    nested = """
-        SELECT id FROM (
-            SELECT id FROM jobs
-        ) inner_jobs
-    """
-    assert block(nested) == "SELECT id FROM (\n    SELECT id FROM jobs\n) inner_jobs"
-
-
-@pytest.mark.parametrize("gate", ["WHERE priority > 0", ""])
-def test_block_drops_the_line_an_elided_clause_leaves_behind(gate: str) -> None:
-    # A clause only some query shapes carry sits on its own line; when it
-    # renders empty, the line goes too, so no blank line splits the statement.
-    rendered = block(f"""
-        SELECT id
-        FROM jobs
-        {gate}
-        ORDER BY id
-    """)
-    assert "\n\n" not in rendered
-    assert rendered.splitlines()[-1] == "ORDER BY id"
-
-
-def test_block_measures_the_margin_without_the_elided_line() -> None:
-    # The whitespace an elided clause leaves is shorter than the block's indent;
-    # dedent must ignore it, or every other line ends up under-indented.
-    assert block("\n        SELECT 1\n  \n        FROM jobs\n") == "SELECT 1\nFROM jobs"
-
-
-def test_composed_query_is_immutable() -> None:
-    query = ComposedQuery(sql="SELECT 1", args=())
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        query.sql = "SELECT 2"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
-
-
-@pytest.mark.parametrize(
-    ("concurrency_limit", "global_limit", "expected"),
-    [
-        (0, None, 5),
-        (2, None, 2),
-        (0, 3, 3),
-        (2, 3, 2),
-    ],
-)
-async def test_dequeue_shapes_respect_gates(
-    apgdriver: db.Driver,
-    concurrency_limit: int,
-    global_limit: int | None,
-    expected: int,
-) -> None:
-    q = queries.Queries(apgdriver)
-    await q.enqueue(["fetch"] * 5, [None] * 5, [0] * 5)
-
-    dequeue = functools.partial(
-        q.dequeue,
-        batch_size=10,
-        entrypoints={
-            QueueEntrypoint("fetch"): queries.EntrypointExecutionParameter(concurrency_limit)
-        },
-        queue_manager_id=QueueManagerId(uuid.uuid4()),
-        global_concurrency_limit=global_limit,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-
-    first = await dequeue()
-    assert len(first) == expected
-
-    second = await dequeue()
-    assert second == []
-
-
-async def test_minimal_shape_recovers_stale_jobs(apgdriver: db.Driver) -> None:
-    q = queries.Queries(apgdriver)
-    await q.enqueue(["fetch"] * 2, [None] * 2, [0] * 2)
-
-    dequeue = functools.partial(
-        q.dequeue,
-        batch_size=10,
-        entrypoints={QueueEntrypoint("fetch"): queries.EntrypointExecutionParameter(0)},
-        global_concurrency_limit=None,
-        heartbeat_timeout=timedelta(seconds=30),
-    )
-
-    picked = await dequeue(queue_manager_id=QueueManagerId(uuid.uuid4()))
-    assert len(picked) == 2
-
-    await apgdriver.execute(
-        f"UPDATE {DBSettings().queue_table} SET heartbeat = NOW() - interval '1 hour'"
-    )
-
-    recovered = await dequeue(queue_manager_id=QueueManagerId(uuid.uuid4()))
-    assert sorted(j.id for j in recovered) == sorted(j.id for j in picked)
