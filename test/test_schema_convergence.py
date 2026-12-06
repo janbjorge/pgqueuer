@@ -185,3 +185,13 @@ async def test_nothing_is_left_to_do_after_upgrade(apgdriver: AsyncpgDriver, rel
 
     live = await inspect(apgdriver, settings)
     assert plan(live, target(settings), settings).statements == ()
+
+
+async def test_an_untouched_database_needs_the_whole_schema(apgdriver: AsyncpgDriver) -> None:
+    """The other end of the range: uninstall, and every object is planned."""
+    settings = DBSettings()
+    await Queries(apgdriver).uninstall()
+
+    live = await inspect(apgdriver, settings)
+    statements = plan(live, target(settings), settings).statements
+    assert sum("CREATE TABLE" in one for one in statements) == len(target(settings).tables)

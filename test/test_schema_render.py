@@ -12,6 +12,15 @@ from pgqueuer.adapters.persistence.schema_ddl import render_install, render_unin
 from pgqueuer.domain.settings import DBSettings, Durability
 
 
+def test_install_starts_with_provenance() -> None:
+    """The version is not asserted: a source checkout reports 0.0.0."""
+    header = render_install(DBSettings(prefix="acme_", db_schema="billing")).splitlines()[0]
+    assert header.startswith("-- pgqueuer ")
+    assert "prefix='acme_'" in header
+    assert "schema='billing'" in header
+    assert "durability=durable" in header
+
+
 @pytest.mark.parametrize(
     ("durability", "expected"),
     [(Durability.durable, 0), (Durability.balanced, 2), (Durability.volatile, 4)],
