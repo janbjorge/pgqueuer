@@ -29,6 +29,13 @@ def test_every_object_carries_the_prefix() -> None:
         assert name.startswith("acme_"), name
 
 
+def test_target_is_recomputed_per_call() -> None:
+    """Equal settings give equal but distinct values, so nothing is cached."""
+    first, second = target(DBSettings()), target(DBSettings())
+    assert first == second
+    assert first is not second
+
+
 def test_long_prefix_is_rejected() -> None:
     """A prefix that makes an object name longer than 63 bytes causes an error."""
     with pytest.raises(ValueError, match="63 bytes"):

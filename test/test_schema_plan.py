@@ -86,6 +86,16 @@ def test_absent_schema_is_created_only_when_configured() -> None:
     assert not plan(absent, target(bare), bare).statements[0].startswith("CREATE SCHEMA")
 
 
+def test_absent_table_is_the_only_statement() -> None:
+    settings = DBSettings()
+    schema = target(settings)
+    live = without_table(schema, settings.schedules_table)
+
+    statements = plan(live, schema, settings).statements
+    assert len(statements) == 1
+    assert statements[0].startswith(f"CREATE TABLE {settings.schedules_table} (")
+
+
 def test_absent_enum_label_is_added_one_statement_at_a_time() -> None:
     settings = DBSettings()
     schema = target(settings)
@@ -291,6 +301,23 @@ def test_a_narrow_column_and_sequence_are_both_reported() -> None:
     assert len(notes) == 2
     assert any("ALTER COLUMN id TYPE bigint" in note for note in notes)
     assert any("ALTER SEQUENCE" in note for note in notes)
+
+
+def test_an_unrecognised_type_change_refuses() -> None:
+    """The planner does not guess at a cast that could lose data."""
+    settings = DBSettings()
+    schema = target(settings)
+    live = changed_column(
+        schema,
+        settings.queue_table,
+        "payload",
+        lambda entry: dataclasses.replace(entry, type=SqlType("text")),
+    )
+
+    with pytest.raises(SchemaDriftError) as raised:
+        plan(live, schema, settings)
+    assert "payload" in str(raised.value)
+    assert "text" in str(raised.value)
 
 
 def test_a_kind_change_refuses() -> None:
