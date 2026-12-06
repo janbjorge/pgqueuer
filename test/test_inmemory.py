@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
@@ -13,7 +15,9 @@ import time_machine
 from fastapi.testclient import TestClient
 from pydantic_core import PydanticSerializationError
 
+from examples import fastapi_worker
 from examples.fastapi_usage import create_app, get_pgq_queries
+from pgqueuer import Job, PgQueuer
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import ReadyLane
 from pgqueuer.domain.errors import DuplicateJobError
@@ -48,6 +52,25 @@ def test_fastapi_example_enqueues_without_postgres() -> None:
     assert response.status_code == HTTPStatus.CREATED
     [stat] = asyncio.run(queries.queue_size())
     assert stat.entrypoint == "reset_email_by_user_name"
+
+
+def test_fastapi_worker_example_runs_job_and_stops_with_app(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The lifespan worker runs a job that a route enqueued and stops when the app stops."""
+    pgq = PgQueuer.in_memory()
+    payloads = queue.Queue[bytes | None]()
+
+    @pgq.entrypoint("reset_email_by_user_name")
+    async def reset_email_by_user_name(job: Job) -> None:
+        payloads.put(job.payload)
+
+    app = fastapi_worker.create_app(lambda: nullcontext(pgq))
+    with TestClient(app) as client:
+        response = client.post("/reset_password_email", params={"user_name": "alice"})
+        assert response.status_code == HTTPStatus.CREATED
+        assert payloads.get(timeout=5) == b'{"user_name": "alice"}'
+    assert caplog.records == []
 
 
 @pytest.mark.parametrize("on_conflict", ("raise", "skip"))
@@ -278,6 +301,17 @@ async def test_dequeue_concurrency_limit(queries: InMemoryQueries) -> None:
 
     jobs2 = await queries.dequeue(10, params, qm_id, None, heartbeat_timeout=timedelta(seconds=30))
     assert len(jobs2) == 0
+
+
+async def test_dequeue_leaves_capacity_slot_unset(queries: InMemoryQueries) -> None:
+    """The in-memory adapter enforces limits by counting, so ``Job.slot`` stays None."""
+    await queries.enqueue("ep", None)
+    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(1)}
+
+    (job,) = await queries.dequeue(
+        10, params, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=timedelta(seconds=30)
+    )
+    assert job.slot is None
 
 
 async def test_dequeue_global_concurrency_limit(queries: InMemoryQueries) -> None:
