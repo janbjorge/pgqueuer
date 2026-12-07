@@ -157,6 +157,8 @@ def redefined_indexes(settings: DBSettings) -> tuple[IndexName, ...]:
     return (
         # Shipped briefly as a 4-column composite before the revert.
         IndexName(f"{settings.queue_table_log}_not_aggregated"),
+        # Narrowed from a full-table (status) index to a partial exception index.
+        IndexName(f"{settings.queue_table_log}_status"),
         # Keyed on time_in_queue before v0.19, and PG 14+ keeps the older
         # AT TIME ZONE spelling where the declaration says timezone().
         unique_count_name(settings),
@@ -306,32 +308,68 @@ USING ranked
 WHERE folded.id = ranked.id AND ranked.position > 1;"""
 
 
+def index_matches_declaration(entry: Index, settings: DBSettings) -> str:
+    """Catalog predicate asserting an inspected ``pg_index`` row matches *entry*."""
+    unique = "TRUE" if entry.unique else "FALSE"
+    body = entry.body.replace("'", "''")
+    # pg_get_indexdef qualifies the enum when the schema is not on search_path.
+    return f"""table_class.relname IS NOT DISTINCT FROM '{entry.table}'
+AND index_info.indisunique IS NOT DISTINCT FROM {unique}
+AND replace(
+    substring(
+        pg_get_indexdef(index_info.indexrelid)
+        FROM position(' USING ' IN pg_get_indexdef(index_info.indexrelid)) + 1
+    ),
+    {settings.schema_expr} || '.',
+    ''
+) IS NOT DISTINCT FROM '{body}'"""
+
+
+def index_catalog_query(entry: Index, settings: DBSettings, *, matches: bool) -> str:
+    """Catalog lookup for *entry* matching (or differing from) its declaration."""
+    predicate = index_matches_declaration(entry, settings)
+    if matches:
+        clause = textwrap.indent(predicate, " " * 2).lstrip()
+    else:
+        negated = textwrap.indent(predicate, " " * 6)
+        clause = f"""NOT (
+{negated}
+  )"""
+    return f"""SELECT 1
+FROM pg_index index_info
+JOIN pg_class index_class ON index_class.oid = index_info.indexrelid
+JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+JOIN pg_namespace namespace ON namespace.oid = index_class.relnamespace
+WHERE namespace.nspname = {settings.schema_expr}
+  AND index_class.relname = '{entry.name}'
+  AND {clause}"""
+
+
 def drop_redefined_index(entry: Index, settings: DBSettings) -> str:
     """Drop an existing index only when its catalog definition is stale."""
-    unique = "TRUE" if entry.unique else "FALSE"
-    body = spelled(entry.body, settings).replace("'", "''")
-    return f"""DO $$
-BEGIN
-    IF EXISTS (
-        SELECT 1
-        FROM pg_index index_info
-        JOIN pg_class index_class ON index_class.oid = index_info.indexrelid
-        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
-        JOIN pg_namespace namespace ON namespace.oid = index_class.relnamespace
-        WHERE namespace.nspname = {settings.schema_expr}
-          AND index_class.relname = '{entry.name}'
-          AND (
-              table_class.relname IS DISTINCT FROM '{entry.table}'
-              OR index_info.indisunique IS DISTINCT FROM {unique}
-              OR substring(
-                  pg_get_indexdef(index_info.indexrelid)
-                  FROM position(' USING ' IN pg_get_indexdef(index_info.indexrelid)) + 1
-              ) IS DISTINCT FROM '{body}'
-          )
-    ) THEN
-        DROP INDEX {settings.qualify(entry.name)};
-    END IF;
-END $$;"""
+    lookup = textwrap.indent(index_catalog_query(entry, settings, matches=False), " " * 8)
+    return guarded(
+        f"""EXISTS (
+{lookup}
+    )""",
+        f"DROP INDEX {settings.qualify(entry.name)};",
+    )
+
+
+def converge_collapse_statistics(
+    schema: Schema,
+    settings: DBSettings,
+) -> Generator[str, None, None]:
+    """Fold split statistics buckets only when the unique index is absent or stale."""
+    unique_name = unique_count_name(settings)
+    entry = next(index for index in schema.indexes if index.name == unique_name)
+    lookup = textwrap.indent(index_catalog_query(entry, settings, matches=True), " " * 8)
+    yield guarded(
+        f"""NOT EXISTS (
+{lookup}
+    )""",
+        collapse_statistics(settings),
+    )
 
 
 def converge_indexes(schema: Schema, settings: DBSettings) -> Generator[str, None, None]:
@@ -428,7 +466,7 @@ def render_converge(settings: DBSettings) -> Generator[str, None, None]:
     yield from converge_tables(schema, settings)
     yield from converge_retired_columns(settings)
     yield from converge_statistics_status(settings)
-    yield collapse_statistics(settings)
+    yield from converge_collapse_statistics(schema, settings)
     yield from converge_indexes(schema, settings)
     yield from converge_routines(schema, settings)
     yield from converge_id_width(schema, settings)

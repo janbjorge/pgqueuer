@@ -49,16 +49,6 @@ def queue_indexes(settings: DBSettings) -> tuple[Index, ...]:
     status = settings.queue_status_type
     return (
         index(
-            f"{queue}_priority_id_id1_idx",
-            queue,
-            f"USING btree (priority, id DESC) INCLUDE (id) WHERE (status = 'queued'::{status})",
-        ),
-        index(
-            f"{queue}_updated_id_id1_idx",
-            queue,
-            f"USING btree (updated, id DESC) INCLUDE (id) WHERE (status = 'picked'::{status})",
-        ),
-        index(
             f"{queue}_picked_heartbeat_idx",
             queue,
             f"USING btree (heartbeat) WHERE (status = 'picked'::{status})",

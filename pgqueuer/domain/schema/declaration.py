@@ -63,7 +63,11 @@ def target(settings: DBSettings) -> Schema:
 def retired(settings: DBSettings) -> Retired:
     """Objects earlier releases left behind, named so upgrade can clean up."""
     return Retired(
-        indexes=(IndexName(f"{settings.queue_table}_heartbeat_id_id1_idx"),),
+        indexes=(
+            IndexName(f"{settings.queue_table}_heartbeat_id_id1_idx"),
+            IndexName(f"{settings.queue_table}_priority_id_id1_idx"),
+            IndexName(f"{settings.queue_table}_updated_id_id1_idx"),
+        ),
         types=(TypeName(settings.legacy_statistics_status_type),),
         columns=(
             ColumnRef(

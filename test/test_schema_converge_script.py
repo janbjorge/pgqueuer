@@ -61,6 +61,7 @@ async def test_the_script_does_not_rebuild_current_redefined_indexes(
     settings = DBSettings()
     names = (
         f"{settings.queue_table_log}_not_aggregated",
+        f"{settings.queue_table_log}_status",
         f"{settings.statistics_table}_unique_count",
     )
     before = {name: await relfilenode(apgdriver, name) for name in names}
@@ -84,6 +85,25 @@ async def test_the_script_rebuilds_a_stale_redefined_index(
 
     definition = await index_definition(apgdriver, name)
     assert "USING btree ((1)) WHERE (NOT aggregated)" in definition
+
+
+async def test_the_script_rebuilds_a_stale_log_status_index(
+    apgdriver: AsyncpgDriver,
+) -> None:
+    settings = DBSettings()
+    name = f"{settings.queue_table_log}_status"
+    await apgdriver.execute(f"DROP INDEX {name};")
+    await apgdriver.execute(
+        f"CREATE INDEX {name} ON {settings.queue_table_log} USING btree (status);"
+    )
+
+    await apply_converge_script(apgdriver, settings)
+
+    definition = await index_definition(apgdriver, name)
+    assert (
+        f"USING btree (created DESC) WHERE (status = 'exception'::{settings.queue_status_type})"
+        in definition
+    )
 
 
 async def test_the_script_folds_split_statistics_buckets(apgdriver: AsyncpgDriver) -> None:
@@ -147,3 +167,27 @@ async def test_the_script_still_converges_the_oldest_release(apgdriver: AsyncpgD
     await apgdriver.execute(f"DROP TRIGGER {settings.trigger} ON {settings.queue_table};")
     await apply_converge_script(apgdriver, settings)
     assert plan(await inspect(apgdriver, settings), target(settings), settings).statements == ()
+
+
+async def test_a_rerun_does_not_scan_or_lock_current_statistics_table(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+) -> None:
+    """Re-running the converge script on a current DB does not scan or lock pgqueuer_statistics."""
+    settings = DBSettings()
+    await apgdriver.execute(
+        f"""
+        INSERT INTO {settings.statistics_table} (created, count, priority, status, entrypoint)
+        SELECT NOW() - g * interval '1 second', 1, 0, 'successful', 'ep'
+        FROM generate_series(1, 1000) g;
+        """
+    )
+    await apgdriver.execute("SET lock_timeout = '500ms'")
+    async with (
+        asyncpg.create_pool(dsn=dsn, min_size=1, max_size=1) as pool,
+        pool.acquire() as holder,
+        holder.transaction(),
+    ):
+        # SHARE conflicts with ROW EXCLUSIVE (taken by UPDATE/DELETE in collapse_statistics).
+        await holder.execute(f"LOCK TABLE {settings.statistics_table} IN SHARE MODE")
+        await apply_converge_script(apgdriver, settings)

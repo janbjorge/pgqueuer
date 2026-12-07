@@ -3,8 +3,9 @@ from __future__ import annotations
 import pytest
 
 from pgqueuer.domain.schema import model
-from pgqueuer.domain.schema.declaration import target
+from pgqueuer.domain.schema.declaration import retired, target
 from pgqueuer.domain.settings import DBSettings
+from pgqueuer.domain.types import IndexName
 
 
 def custom() -> DBSettings:
@@ -40,3 +41,17 @@ def test_long_prefix_is_rejected() -> None:
     """A prefix that makes an object name longer than 63 bytes causes an error."""
     with pytest.raises(ValueError, match="63 bytes"):
         target(DBSettings(prefix="a" * 40))
+
+
+@pytest.mark.parametrize("settings", [DBSettings(), custom()], ids=["default", "custom"])
+def test_legacy_queue_indexes_are_retired(settings: DBSettings) -> None:
+    """Unused legacy queue indexes are retired and absent from the target schema."""
+    legacy = {
+        IndexName(f"{settings.queue_table}_priority_id_id1_idx"),
+        IndexName(f"{settings.queue_table}_updated_id_id1_idx"),
+    }
+    declared_indexes = {entry.name for entry in target(settings).indexes}
+    retired_indexes = set(retired(settings).indexes)
+
+    assert declared_indexes.isdisjoint(legacy)
+    assert legacy.issubset(retired_indexes)
