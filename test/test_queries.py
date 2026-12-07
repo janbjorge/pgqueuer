@@ -892,6 +892,40 @@ async def test_aggregate_logs_while_another_aggregation_is_uncommitted(
     assert await statistics_total(q) == 3 * N
 
 
+@pytest.mark.parametrize(
+    "reader", ("log_statistics", "throughput_summary", "throughput_timeseries")
+)
+async def test_stats_reads_respect_advisory_lock_while_aggregation_in_progress(
+    apgdriver: db.Driver,
+    dsn: str,
+    reader: str,
+) -> None:
+    """A stats read waits for a running aggregation to commit before it aggregates."""
+    q = queries.Queries(apgdriver)
+    rows = await apgdriver.fetch("SELECT pg_backend_pid() AS pid")
+    reader_pid = cell(rows[0], "pid", int)
+
+    holder = await asyncpg.connect(dsn=dsn)
+    read: asyncio.Task[None] | None = None
+    try:
+        tx = holder.transaction()
+        await tx.start()
+        await queries.Queries(db.AsyncpgDriver(holder)).aggregate_logs()
+        await q.enqueue(["ep_new"], [None], [0])
+
+        read = asyncio.create_task(read_statistics(q, reader))
+        assert await wait_until_waiting_on_lock(dsn, reader_pid)
+        await tx.commit()
+        async with asyncio.timeout(10):
+            await read
+    finally:
+        if read is not None and not read.done():  # ty: ignore[redundant-condition-strict]
+            read.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await read
+        await holder.close()
+
+
 async def test_upgrade_from_legacy_composite_index_still_aggregates(
     apgdriver: db.Driver,
 ) -> None:

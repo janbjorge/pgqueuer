@@ -510,6 +510,7 @@ class JobTable:
         row.updated = now
         row.attempts = 0
         row.queue_manager_id = None
+        row.cancel_requested = None
         self.dedupe.restore(row.id)
         self.lane(row.entrypoint).add(row)
 
