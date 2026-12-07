@@ -44,6 +44,14 @@ class TimedOverflowBuffer(Generic[T]):
         init=False,
         default_factory=set,
     )
+    flush_lock: asyncio.Lock = dataclasses.field(
+        init=False,
+        default_factory=asyncio.Lock,
+    )
+    flush_task: asyncio.Task[None] | None = dataclasses.field(
+        init=False,
+        default=None,
+    )
 
     async def flush_items(self, items: list[T]) -> None:
         """Process a batch of flushed items. Subclasses must override this."""
@@ -57,16 +65,23 @@ class TimedOverflowBuffer(Generic[T]):
 
     async def flush(self) -> None:
         """Drain the queue and call :meth:`flush_items`. Requeues on failure."""
-        items = self.drain_queue()
-        if not items:
-            return
+        async with self.flush_lock:
+            while True:
+                items = self.drain_queue()
+                if not items:
+                    return
 
-        try:
-            await self.flush_items(items)
-        except Exception:
-            logconfig.logger.exception("Flush failed, requeuing %d items", len(items))
-            for item in items:
-                self.events.put_nowait(item)
+                try:
+                    await self.flush_items(items)
+                except Exception:
+                    logconfig.logger.exception("Flush failed, requeuing %d items", len(items))
+                    for item in items:
+                        self.events.put_nowait(item)
+                    return
+
+                # Items that overflowed during the write did not start a flush of their own.
+                if self.events.qsize() < self.max_size:
+                    return
 
     async def __aenter__(self) -> Self:
         self.add_task(asyncio.create_task(self.periodic_flush()))
@@ -78,16 +93,19 @@ class TimedOverflowBuffer(Generic[T]):
 
         # Best-effort drain with a few retries.
         for _attempt in range(5):
-            if self.events.empty():
-                break
-            items = self.drain_queue()
-            try:
-                await self.flush_items(items)
-            except Exception:  # noqa: BLE001 - best-effort flush at shutdown; items are requeued
-                logconfig.logger.warning("Shutdown flush failed, %d items remaining", len(items))
-                for item in items:
-                    self.events.put_nowait(item)
-                await asyncio.sleep(0)
+            async with self.flush_lock:
+                items = self.drain_queue()
+                if not items:
+                    break
+                try:
+                    await self.flush_items(items)
+                except Exception:  # noqa: BLE001 - best-effort flush at shutdown; items are requeued
+                    logconfig.logger.warning(
+                        "Shutdown flush failed, %d items remaining", len(items)
+                    )
+                    for item in items:
+                        self.events.put_nowait(item)
+                    await asyncio.sleep(0)
         self.unwritten.extend(self.drain_queue())
 
     def drain_queue(self) -> list[T]:
@@ -97,7 +115,10 @@ class TimedOverflowBuffer(Generic[T]):
         return items
 
     def schedule_flush(self) -> None:
-        self.add_task(asyncio.create_task(self.flush()))
+        if self.flush_task is not None and not self.flush_task.done():
+            return
+        self.flush_task = asyncio.create_task(self.flush())
+        self.add_task(self.flush_task)
 
     def add_task(self, task: asyncio.Task[None]) -> None:
         self.pending_tasks.add(task)

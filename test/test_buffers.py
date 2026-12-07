@@ -192,4 +192,35 @@ async def test_job_buffer_callback_exception_during_teardown() -> None:
     assert buffer.unwritten == items
 
 
+async def test_overflow_flush_waits_for_the_flush_in_progress() -> None:
+    """Two flushes never write at the same time."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    in_flight = 0
+    max_in_flight = 0
+
+    async def slow_sink(_items: list[Any]) -> None:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        entered.set()
+        await release.wait()
+        in_flight -= 1
+
+    async with JobStatusLogBuffer(
+        max_size=2,
+        timeout=timedelta(seconds=60),
+        repository=_FakeJobLogSink(slow_sink),
+    ) as buffer:
+        for _ in range(2):
+            await buffer.add((job_faker(), "successful", None))
+        await entered.wait()
+        for _ in range(2):
+            await buffer.add((job_faker(), "successful", None))
+        await asyncio.sleep(0.01)
+        release.set()
+
+    assert max_in_flight == 1
+
+
 LogEntry = tuple[Job, JOB_STATUS, TracebackRecord | None]
