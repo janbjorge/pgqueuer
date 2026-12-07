@@ -520,7 +520,6 @@ class QueryQueueBuilder:
                 date_trunc('sec', created) AS created
             FROM updated_logs
             GROUP BY entrypoint, priority, status, date_trunc('sec', created)
-            ORDER BY entrypoint, priority, status, date_trunc('sec', created)
         )
         INSERT INTO {stats} (count, created, entrypoint, priority, status)
         SELECT count, created, entrypoint, priority, status

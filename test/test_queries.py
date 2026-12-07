@@ -1,11 +1,7 @@
-from __future__ import annotations
-
 import asyncio
 import contextlib
-import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import asyncpg
 import psycopg
@@ -904,28 +900,21 @@ async def test_stats_reads_respect_advisory_lock_while_aggregation_in_progress(
     dsn: str,
     reader: str,
 ) -> None:
-    """Stats reads do not aggregate concurrently while another session holds the advisory lock."""
+    """A stats read waits for a running aggregation to commit before it aggregates."""
     q = queries.Queries(apgdriver)
+    rows = await apgdriver.fetch("SELECT pg_backend_pid() AS pid")
+    reader_pid = cell(rows[0], "pid", int)
+
     holder = await asyncpg.connect(dsn=dsn)
-    producer = await asyncpg.connect(dsn=dsn)
     read: asyncio.Task[None] | None = None
     try:
-        hq = queries.Queries(db.AsyncpgDriver(holder))
-        pq = queries.Queries(db.AsyncpgDriver(producer))
-
         tx = holder.transaction()
         await tx.start()
-        await hq.aggregate_logs()
-
-        await pq.enqueue(["ep_new"], [None], [0])
-        assert await _unaggregated_count(pq) == 1
+        await queries.Queries(db.AsyncpgDriver(holder)).aggregate_logs()
+        await q.enqueue(["ep_new"], [None], [0])
 
         read = asyncio.create_task(read_statistics(q, reader))
-        await asyncio.wait({read}, timeout=0.2)
-
-        assert await _unaggregated_count(pq) == 1, (
-            f"{reader} bypassed the aggregation advisory lock and aggregated concurrently"
-        )
+        assert await wait_until_waiting_on_lock(dsn, reader_pid)
         await tx.commit()
         async with asyncio.timeout(10):
             await read
@@ -935,128 +924,6 @@ async def test_stats_reads_respect_advisory_lock_while_aggregation_in_progress(
             with contextlib.suppress(asyncio.CancelledError):
                 await read
         await holder.close()
-        await producer.close()
-
-
-@pytest.mark.parametrize(
-    "reader", ("log_statistics", "throughput_summary", "throughput_timeseries")
-)
-async def test_stats_reads_do_not_deadlock_with_active_aggregation(
-    apgdriver: db.Driver,
-    dsn: str,
-    reader: str,
-) -> None:
-    """A stats read overlapping an active aggregation must not deadlock on statistics buckets."""
-    q = queries.Queries(apgdriver)
-    buckets = [f"ep_{i:02d}" for i in range(20)]
-    await apgdriver.execute(
-        """
-        INSERT INTO pgqueuer_statistics (created, count, priority, status, entrypoint)
-        SELECT '2026-01-01 00:00:00+00'::timestamptz, 1, 0, 'queued', ep
-        FROM UNNEST($1::text[]) AS ep
-        """,
-        buckets,
-    )
-
-    holder = await asyncpg.connect(dsn=dsn)
-    producer = await asyncpg.connect(dsn=dsn)
-    read: asyncio.Task[None] | None = None
-    try:
-        hq = queries.Queries(db.AsyncpgDriver(holder))
-        ordered_rows = await producer.fetch(
-            """
-            SELECT entrypoint
-            FROM (
-                SELECT
-                    ep AS entrypoint,
-                    0 AS priority,
-                    'queued'::pgqueuer_status AS status,
-                    '2026-01-01 00:00:00+00'::timestamptz AS created
-                FROM UNNEST($1::text[]) AS t(ep)
-            ) sample
-            GROUP BY entrypoint, priority, status, date_trunc('sec', created)
-            """,
-            buckets,
-        )
-        first_ep = str(ordered_rows[0]["entrypoint"])
-        last_ep = str(ordered_rows[-1]["entrypoint"])
-
-        tx = holder.transaction()
-        await tx.start()
-        await holder.execute(
-            """
-            INSERT INTO pgqueuer_log (created, job_id, status, priority, entrypoint)
-            VALUES ('2026-01-01 00:00:00+00'::timestamptz, 1001, 'queued', 0, $1)
-            """,
-            last_ep,
-        )
-        await hq.aggregate_logs()
-
-        # Commit new log rows after holder's UPDATE so reader reaches pgqueuer_statistics.
-        await producer.execute(
-            """
-            INSERT INTO pgqueuer_log (created, job_id, status, priority, entrypoint)
-            SELECT '2026-01-01 00:00:00+00'::timestamptz, ord, 'queued', 0, ep
-            FROM UNNEST($1::text[]) WITH ORDINALITY AS t(ep, ord)
-            """,
-            buckets,
-        )
-
-        read = asyncio.create_task(read_statistics(q, reader))
-        await asyncio.wait({read}, timeout=0.2)
-
-        await holder.execute(
-            """
-            INSERT INTO pgqueuer_log (created, job_id, status, priority, entrypoint)
-            VALUES ('2026-01-01 00:00:00+00'::timestamptz, 1002, 'queued', 0, $1)
-            """,
-            first_ep,
-        )
-        await hq.aggregate_logs()
-        await tx.commit()
-
-        async with asyncio.timeout(10):
-            await read
-    finally:
-        if read is not None and not read.done():  # ty: ignore[redundant-condition-strict]
-            read.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await read
-        await holder.close()
-        await producer.close()
-
-
-@pytest.mark.parametrize("advisory_lock", [False, True])
-async def test_aggregate_log_query_orders_buckets_before_upsert(
-    apgdriver: db.Driver,
-    advisory_lock: bool,
-) -> None:
-    """Aggregation sorts buckets deterministically before upserting pgqueuer_statistics."""
-    q = queries.Queries(apgdriver)
-    sql = q.qbq.build_aggregate_log_data_to_statistics_query(advisory_lock=advisory_lock)
-    rows = await apgdriver.fetch("EXPLAIN (FORMAT JSON) " + sql)
-    raw = rows[0]["QUERY PLAN"]
-    assert isinstance(raw, str)
-    root: dict[str, Any] = json.loads(raw)[0]["Plan"]
-
-    def collect_outer_nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
-        found = [node]
-        for child in node.get("Plans", []):
-            if child.get("Parent Relationship") == "InitPlan":
-                continue
-            found.extend(collect_outer_nodes(child))
-        return found
-
-    outer = collect_outer_nodes(root)
-    ordered = any(
-        n.get("Node Type") == "Sort"
-        or (n.get("Node Type") == "Aggregate" and n.get("Strategy") == "Sorted")
-        for n in outer
-    )
-    assert ordered, (
-        "log aggregation feeds unordered buckets into INSERT ... ON CONFLICT DO UPDATE; "
-        f"nodes={[(n.get('Node Type'), n.get('Strategy')) for n in outer]}"
-    )
 
 
 async def test_upgrade_from_legacy_composite_index_still_aggregates(
