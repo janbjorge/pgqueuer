@@ -6,6 +6,7 @@ from collections.abc import Callable, MutableMapping
 from contextlib import suppress
 from datetime import timedelta
 
+import anyio
 import croniter
 
 from pgqueuer.core import executors, logconfig, tm
@@ -111,7 +112,8 @@ class SchedulerManager:
                 keep={key for key in self.registry if key.entrypoint in to_clean},
             )
 
-        await self.queries.insert_schedule({k: v.next_in() for k, v in self.registry.items()})
+        if self.registry:
+            await self.queries.insert_schedule({k: v.next_in() for k, v in self.registry.items()})
 
         finished = asyncio.Event()
         async with (
@@ -127,15 +129,33 @@ class SchedulerManager:
                 await asyncio.sleep(0)
 
     async def _poll_schedules(self, task_manager: tm.TaskManager) -> None:
+        poll_failures = 0
         while not self.shutdown.is_set():
+            if not self.registry:
+                await self._wait_for_next_tick()
+                continue
             due = {key: executor.next_in() for key, executor in self.registry.items()}
-            for schedule in await self.queries.fetch_schedule(due):
+            try:
+                schedules = await self.queries.fetch_schedule(due)
+            except Exception:
+                # One failed query is not a dead connection: three in a row end the run.
+                poll_failures += 1
+                if poll_failures >= 3:
+                    raise
+                logconfig.logger.warning("Schedule poll %d/3 failed.", poll_failures, exc_info=True)
+                wait = min(timedelta(seconds=poll_failures), self.next_tick_delay())
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(wait.total_seconds()):
+                        await self.shutdown.wait()
+                continue
+            poll_failures = 0
+            for schedule in schedules:
                 key = models.CronExpressionEntrypoint(schedule.entrypoint, schedule.expression)
                 task = asyncio.create_task(self.dispatch(self.registry[key], schedule))
                 task_manager.add(task)
             await self._wait_for_next_tick()
 
-    async def _wait_for_next_tick(self) -> None:
+    def next_tick_delay(self) -> timedelta:
         # Each tick runs once, at most about 0.5 s late, while query latency stays under 0.5 s.
         # Worker and database clock skew does not change this for one scheduler process.
         leeway = timedelta(milliseconds=500)
@@ -144,8 +164,11 @@ class SchedulerManager:
             if self.registry
             else timedelta(seconds=1)
         )
+        return delay + leeway
+
+    async def _wait_for_next_tick(self) -> None:
         with suppress(TimeoutError):
-            async with asyncio.timeout((delay + leeway).total_seconds()):
+            async with asyncio.timeout(self.next_tick_delay().total_seconds()):
                 await self.shutdown.wait()
 
     async def dispatch(
@@ -178,9 +201,11 @@ class SchedulerManager:
             )
         finally:
             self.active_heartbeat_ids.discard(schedule.id)
-            await asyncio.shield(
-                self.queries.set_schedule_queued({schedule.id}),
-            )
+            with anyio.CancelScope(shield=True):
+                await self.queries.set_schedule_queued(
+                    {schedule.id},
+                    expected_updated={schedule.id: schedule.updated},
+                )
 
     async def _heartbeat_loop(self, finished: asyncio.Event) -> None:
         """Send heartbeats until schedule fetching and dispatch have finished.

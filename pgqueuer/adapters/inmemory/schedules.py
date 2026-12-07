@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from pgqueuer.domain import models
@@ -89,11 +90,19 @@ class ScheduleTable:
             selected.append(row)
         return [row.to_model() for row in selected]
 
-    def set_queued(self, ids: set[ScheduleId]) -> None:
+    def set_queued(
+        self,
+        ids: set[ScheduleId],
+        *,
+        expected_updated: Mapping[ScheduleId, datetime] | None = None,
+    ) -> None:
         now = utc_now()
         for schedule_id in ids:
             row = self.rows.get(int(schedule_id))
             if row is None:
+                continue
+            expected = expected_updated.get(schedule_id) if expected_updated is not None else None
+            if expected is not None and row.updated != expected:
                 continue
             row.status = "queued"
             row.last_run = now
@@ -106,7 +115,6 @@ class ScheduleTable:
             if row is None:
                 continue
             row.heartbeat = now
-            row.updated = now
 
     def peek(self) -> list[models.Schedule]:
         # PostgreSQL `ORDER BY last_run ASC` puts nulls last.

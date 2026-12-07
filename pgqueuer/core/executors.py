@@ -165,6 +165,15 @@ class AbstractScheduleExecutor(ABC):
 class ScheduleExecutor(AbstractScheduleExecutor):
     """Default schedule executor: invokes the registered async crontab function."""
 
+    def __post_init__(self) -> None:
+        if not is_async_callable(self.parameters.func):
+            raise TypeError(
+                "Schedule function must be async (defined with 'async def'). "
+                "Sync schedules are not supported. "
+                "Wrap blocking code with asyncio.to_thread(): "
+                "async def my_schedule(schedule): await asyncio.to_thread(blocking_fn, schedule)"
+            )
+
     async def execute(self, schedule: models.Schedule, context: models.ScheduleContext) -> None:
         if self.parameters.accepts_context:
             await cast(AsyncContextCrontab, self.parameters.func)(schedule, context)

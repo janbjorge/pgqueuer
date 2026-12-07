@@ -230,7 +230,7 @@ async def test_schedule_fetch_moves_next_run_on(
 async def test_schedule_heartbeat_update_persists_timestamps(
     apgdriver: AsyncpgDriver,
 ) -> None:
-    """Schedule heartbeat updates persist heartbeat and updated timestamps."""
+    """Schedule heartbeat updates advance heartbeat while preserving updated as the fence."""
     queries = Queries(apgdriver)
     key = CronExpressionEntrypoint(
         CronEntrypoint("heartbeat_schedule"),
@@ -246,4 +246,4 @@ async def test_schedule_heartbeat_update_persists_timestamps(
 
     assert len(after) == 1
     assert after[0].heartbeat > before[0].heartbeat
-    assert after[0].updated > before[0].updated
+    assert after[0].updated == before[0].updated

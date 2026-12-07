@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Literal, overload
 
 from pydantic_core import to_json
@@ -424,8 +425,13 @@ class InMemoryQueries:
     ) -> list[models.Schedule]:
         return self.schedules.fetch(entrypoints)
 
-    async def set_schedule_queued(self, ids: set[ScheduleId]) -> None:
-        self.schedules.set_queued(ids)
+    async def set_schedule_queued(
+        self,
+        ids: set[ScheduleId],
+        *,
+        expected_updated: Mapping[ScheduleId, datetime] | None = None,
+    ) -> None:
+        self.schedules.set_queued(ids, expected_updated=expected_updated)
 
     async def update_schedule_heartbeat(self, ids: set[ScheduleId]) -> None:
         self.schedules.touch(ids)

@@ -805,10 +805,20 @@ class QuerySchedulerBuilder:
     RETURNING *;"""
 
     def build_set_schedule_queued_query(self) -> str:
-        return f"""UPDATE {self.qualified.schedules_table} SET status = 'queued', last_run = NOW(), updated = NOW() WHERE id = ANY($1);"""  # noqa: E501
+        return f"""WITH expected AS (
+            SELECT
+                UNNEST($1::bigint[]) AS id,
+                UNNEST($2::timestamptz[]) AS expected_updated
+        )
+        UPDATE {self.qualified.schedules_table} AS schedule
+        SET status = 'queued', last_run = NOW(), updated = NOW()
+        FROM expected
+        WHERE schedule.id = expected.id
+          AND (expected.expected_updated IS NULL OR schedule.updated = expected.expected_updated);
+        """
 
     def build_update_schedule_heartbeat(self) -> str:
-        return f"""UPDATE {self.qualified.schedules_table} SET heartbeat = NOW(), updated = NOW() WHERE id = ANY($1);"""  # noqa: E501
+        return f"UPDATE {self.qualified.schedules_table} SET heartbeat = NOW() WHERE id = ANY($1);"
 
     def build_peek_schedule_query(self) -> str:
         return f"""SELECT * FROM {self.qualified.schedules_table} ORDER BY last_run ASC"""

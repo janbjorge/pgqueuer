@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal, overload
 
 if TYPE_CHECKING:
@@ -692,10 +692,20 @@ class Queries:
             )
         ]
 
-    async def set_schedule_queued(self, ids: set[types.ScheduleId]) -> None:
+    async def set_schedule_queued(
+        self,
+        ids: set[types.ScheduleId],
+        *,
+        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
+    ) -> None:
+        id_list = list(ids)
+        updated_list = [
+            expected_updated.get(sid) if expected_updated is not None else None for sid in id_list
+        ]
         await self.driver.execute(
             self.qbs.build_set_schedule_queued_query(),
-            list(ids),
+            id_list,
+            updated_list,
         )
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None:
