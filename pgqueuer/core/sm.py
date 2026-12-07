@@ -127,9 +127,23 @@ class SchedulerManager:
                 await asyncio.sleep(0)
 
     async def _poll_schedules(self, task_manager: tm.TaskManager) -> None:
+        poll_failures = 0
         while not self.shutdown.is_set():
             due = {key: executor.next_in() for key, executor in self.registry.items()}
-            for schedule in await self.queries.fetch_schedule(due):
+            try:
+                schedules = await self.queries.fetch_schedule(due)
+            except Exception:
+                # Three failures in a row end the run, as in QueueManager.run (#1169).
+                poll_failures += 1
+                if poll_failures >= 3:
+                    raise
+                logconfig.logger.warning("Schedule poll %d/3 failed.", poll_failures, exc_info=True)
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(0.5):
+                        await self.shutdown.wait()
+                continue
+            poll_failures = 0
+            for schedule in schedules:
                 key = models.CronExpressionEntrypoint(schedule.entrypoint, schedule.expression)
                 task = asyncio.create_task(self.dispatch(self.registry[key], schedule))
                 task_manager.add(task)
