@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Literal, Protocol, overload, runtime_checkable
 
 from pgqueuer.domain import models, types
@@ -271,7 +272,12 @@ class ScheduleRepositoryPort(Protocol):
         entrypoints: dict[models.CronExpressionEntrypoint, timedelta],
     ) -> list[models.Schedule]: ...
 
-    async def set_schedule_queued(self, ids: set[types.ScheduleId]) -> None: ...
+    async def set_schedule_queued(
+        self,
+        ids: set[types.ScheduleId],
+        *,
+        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
+    ) -> None: ...
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None: ...
 

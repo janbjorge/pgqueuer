@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
@@ -144,9 +144,13 @@ async def test_scheduler_releases_schedule_and_leaves_driver(mocker: Mock, fails
 
     release = queries.set_schedule_queued
 
-    async def recording_release(ids: set[ScheduleId]) -> None:
+    async def recording_release(
+        ids: set[ScheduleId],
+        *,
+        expected_updated: Mapping[ScheduleId, datetime] | None = None,
+    ) -> None:
         events.append("release")
-        await release(ids)
+        await release(ids, expected_updated=expected_updated)
 
     mocker.patch.object(queries, "set_schedule_queued", side_effect=recording_release)
 
@@ -166,8 +170,15 @@ async def test_scheduler_run_exits_when_body_stops(
 ) -> None:
     """run() fails fast when its loop raises or is cancelled with shutdown unset (#881)."""
     fetching = asyncio.Event()
+    calls = 0
+
+    @scheduler.schedule("tick", "* * * * * *")
+    async def tick(schedule: Schedule) -> None:
+        return
 
     async def fetch_schedule(_: object) -> list[Schedule]:
+        nonlocal calls
+        calls += 1
         fetching.set()
         if trigger == "error":
             raise RuntimeError("fetch failed")
@@ -180,13 +191,15 @@ async def test_scheduler_run_exits_when_body_stops(
     await fetching.wait()
     if trigger == "cancel":
         run.cancel()
-    done, _ = await asyncio.wait({run}, timeout=2)
+    done, _ = await asyncio.wait({run}, timeout=5)
     if run not in done:
         run.cancel()
         pytest.fail("run() hung after its loop stopped")
     expected = RuntimeError if trigger == "error" else asyncio.CancelledError
     with pytest.raises(expected):
         run.result()
+    if trigger == "error":
+        assert calls == 3
 
 
 async def test_scheduler_run_beats_while_draining_after_error(
@@ -201,6 +214,7 @@ async def test_scheduler_run_beats_while_draining_after_error(
         return_value=mocker.Mock(get_next=mocker.Mock(return_value=mocked_now.timestamp() - 60)),
     )
     failed = asyncio.Event()
+    failures = 0
     beats_after_failure = 0
 
     async def slow_task(schedule: Schedule) -> None:
@@ -210,8 +224,11 @@ async def test_scheduler_run_beats_while_draining_after_error(
     fetch_schedule = scheduler.queries.fetch_schedule
 
     async def fail_after_first(entrypoints: object) -> list[Schedule]:
+        nonlocal failures
         if scheduler.active_heartbeat_ids:
-            failed.set()
+            failures += 1
+            if failures >= 3:
+                failed.set()
             raise RuntimeError("fetch failed")
         return await fetch_schedule(entrypoints)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
@@ -226,6 +243,7 @@ async def test_scheduler_run_beats_while_draining_after_error(
     with pytest.raises(RuntimeError, match="fetch failed"):
         await asyncio.wait_for(scheduler.run(), timeout=5)
 
+    assert failures == 3
     assert beats_after_failure >= 1
 
 
@@ -584,3 +602,68 @@ async def test_scheduler_resources_default_empty() -> None:
     """SchedulerManager.resources defaults to an empty dict."""
     sm = SchedulerManager(Mock())
     assert sm.resources == {}
+
+
+async def test_empty_scheduler_does_not_poll_or_insert(
+    scheduler: SchedulerManager,
+    mocker: MockerFixture,
+) -> None:
+    """An empty SchedulerManager makes no insert_schedule or fetch_schedule calls."""
+    insert = mocker.spy(scheduler.queries, "insert_schedule")
+    fetch = mocker.spy(scheduler.queries, "fetch_schedule")
+
+    await asyncio.gather(
+        scheduler.run(),
+        shutdown_scheduler_after(scheduler, timedelta(seconds=0.2)),
+    )
+
+    assert (insert.call_count, fetch.call_count) == (0, 0)
+
+
+async def test_empty_scheduler_does_not_poll_or_insert_postgres(
+    apgdriver: AsyncpgDriver,
+    mocker: MockerFixture,
+) -> None:
+    """An empty SchedulerManager makes no insert_schedule or fetch_schedule calls on Postgres."""
+    scheduler = SchedulerManager(Queries(apgdriver))
+    insert = mocker.spy(scheduler.queries, "insert_schedule")
+    fetch = mocker.spy(scheduler.queries, "fetch_schedule")
+
+    await asyncio.gather(
+        scheduler.run(),
+        shutdown_scheduler_after(scheduler, timedelta(seconds=0.2)),
+    )
+
+    assert (insert.call_count, fetch.call_count) == (0, 0)
+
+
+async def test_scheduler_survives_transient_fetch_failures_and_raises_on_third(
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed schedule poll is retried; the third failure in a row ends run()."""
+    scheduler = SchedulerManager(queries)
+
+    @scheduler.schedule("tick", "* * * * * *")
+    async def tick(schedule: Schedule) -> None:
+        return
+
+    fails = [True, True, False, True, True, True]
+    calls = 0
+
+    async def flaky_fetch(
+        entrypoints: dict[CronExpressionEntrypoint, timedelta],
+    ) -> list[Schedule]:
+        nonlocal calls
+        calls += 1
+        if fails[calls - 1]:
+            raise RuntimeError("boom")
+        return []
+
+    monkeypatch.setattr(queries, "fetch_schedule", flaky_fetch)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        async with asyncio.timeout(15):
+            await scheduler.run()
+
+    assert calls == len(fails)

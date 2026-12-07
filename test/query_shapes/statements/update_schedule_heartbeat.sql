@@ -1,1 +1,1 @@
-UPDATE pgqueuer_schedules SET heartbeat = NOW(), updated = NOW() WHERE id = ANY($1);
+UPDATE pgqueuer_schedules SET heartbeat = NOW() WHERE id = ANY($1);

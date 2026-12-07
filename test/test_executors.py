@@ -8,15 +8,18 @@ import anyio
 import pytest
 
 from pgqueuer.db import Driver
-from pgqueuer.domain.types import QueueEntrypoint
+from pgqueuer.domain.types import CronEntrypoint, CronExpression, QueueEntrypoint
 from pgqueuer.executors import (
     EntrypointExecutor,
     EntrypointExecutorParameters,
+    ScheduleExecutor,
+    ScheduleExecutorFactoryParameters,
     is_async_callable,
     wants_context,
 )
-from pgqueuer.models import Context, Job, ScheduleContext
+from pgqueuer.models import Context, Job, Schedule, ScheduleContext
 from pgqueuer.qm import QueueManager
+from pgqueuer.sm import SchedulerManager
 from test.helpers import mocked_job
 
 # NOTE: Resources feature branch (pseudo-branch: feature/context-resources)
@@ -231,3 +234,30 @@ def test_is_async_callable_sync_wrapper_returning_coroutine() -> None:
         return wrapper
 
     assert is_async_callable(sync_decorator(base)) is False
+
+
+@pytest.mark.parametrize("accepts_context", [False, True])
+def test_sync_schedule_executor_raises_type_error(accepts_context: bool) -> None:
+    def sync_fn(schedule: Schedule) -> None:
+        pass
+
+    with pytest.raises(TypeError, match="async"):
+        ScheduleExecutor(
+            ScheduleExecutorFactoryParameters(
+                entrypoint=CronEntrypoint("sync_sched"),
+                expression=CronExpression("* * * * *"),
+                func=sync_fn,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                clean_old=False,
+                accepts_context=accepts_context,
+            )
+        )
+
+
+def test_sync_schedule_decorator_raises_type_error() -> None:
+    sm = SchedulerManager(Mock())
+
+    def sync_fn(schedule: Schedule) -> None:
+        pass
+
+    with pytest.raises(TypeError, match="async"):
+        sm.schedule("sync_sched", "* * * * *")(sync_fn)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

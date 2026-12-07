@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryQueries
-from pgqueuer.domain.models import CronExpressionEntrypoint, Schedule
-from pgqueuer.domain.types import ScheduleId
+from pgqueuer.db import AsyncpgDriver
+from pgqueuer.domain.models import CronExpressionEntrypoint, Schedule, utc_now
+from pgqueuer.domain.types import CronEntrypoint, CronExpression, ScheduleId
+from pgqueuer.queries import Queries
 from pgqueuer.sm import SchedulerManager
 
 
@@ -145,3 +148,140 @@ async def test_scheduler_heartbeat_during_shutdown_with_pending_fetch(
         release_job.set()
         sm.shutdown.set()
         await asyncio.wait_for(run, timeout=2)
+
+
+async def assert_stale_worker_cannot_unlock_reclaimed_schedule(
+    queries: InMemoryQueries | Queries,
+    make_stale: Callable[[ScheduleId], Awaitable[None]],
+) -> None:
+    key = CronExpressionEntrypoint(
+        CronEntrypoint("fenced_schedule"),
+        CronExpression("* * * * * *"),
+    )
+    await queries.insert_schedule({key: timedelta(seconds=0)})
+
+    sm_a = SchedulerManager(queries)
+    sm_b = SchedulerManager(queries)
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+    b_started = asyncio.Event()
+    release_b = asyncio.Event()
+
+    @sm_a.schedule(str(key.entrypoint), str(key.expression))
+    async def handler_a(schedule: Schedule) -> None:
+        a_started.set()
+        await release_a.wait()
+
+    @sm_b.schedule(str(key.entrypoint), str(key.expression))
+    async def handler_b(schedule: Schedule) -> None:
+        b_started.set()
+        await release_b.wait()
+
+    (sched_a,) = await queries.fetch_schedule({key: timedelta(seconds=0)})
+    task_a = asyncio.create_task(sm_a.dispatch(sm_a.registry[key], sched_a))
+    await asyncio.wait_for(a_started.wait(), timeout=2)
+
+    await make_stale(sched_a.id)
+    await asyncio.sleep(0.02)
+    (sched_b,) = await queries.fetch_schedule({key: timedelta(seconds=0)})
+    assert sched_b.id == sched_a.id
+
+    task_b = asyncio.create_task(sm_b.dispatch(sm_b.registry[key], sched_b))
+    await asyncio.wait_for(b_started.wait(), timeout=2)
+
+    await asyncio.sleep(0.02)
+    await queries.update_schedule_heartbeat({sched_b.id})
+
+    try:
+        release_a.set()
+        await asyncio.wait_for(task_a, timeout=2)
+
+        (during_b,) = await queries.peek_schedule()
+        assert during_b.status == "picked"
+        assert await queries.fetch_schedule({key: timedelta(seconds=0)}) == []
+
+        release_b.set()
+        await asyncio.wait_for(task_b, timeout=2)
+
+        (after_b,) = await queries.peek_schedule()
+        assert after_b.status == "queued"
+    finally:
+        release_a.set()
+        release_b.set()
+        await asyncio.gather(task_a, task_b, return_exceptions=True)
+
+
+async def test_stale_worker_cannot_unlock_reclaimed_schedule_inmemory(
+    queries: InMemoryQueries,
+) -> None:
+    """A stale scheduler worker finishing late must not reset a reclaimed schedule to queued."""
+
+    async def make_stale(schedule_id: ScheduleId) -> None:
+        queries.schedules.rows[int(schedule_id)].heartbeat = utc_now() - timedelta(seconds=31)
+
+    await assert_stale_worker_cannot_unlock_reclaimed_schedule(queries, make_stale)
+
+
+async def test_stale_worker_cannot_unlock_reclaimed_schedule_postgres(
+    apgdriver: AsyncpgDriver,
+) -> None:
+    """A stale scheduler worker finishing late must not reset a reclaimed schedule on Postgres."""
+    queries = Queries(apgdriver)
+
+    async def make_stale(schedule_id: ScheduleId) -> None:
+        await apgdriver.execute(
+            f"UPDATE {queries.qbs.qualified.schedules_table} "
+            "SET heartbeat = NOW() - interval '31 seconds' WHERE id = $1",
+            schedule_id,
+        )
+
+    await assert_stale_worker_cannot_unlock_reclaimed_schedule(queries, make_stale)
+
+
+async def test_dispatch_cancel_does_not_detach_set_schedule_queued(
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling dispatch during release must not detach set_schedule_queued via asyncio.shield."""
+    sm = SchedulerManager(queries)
+    key = CronExpressionEntrypoint(
+        CronEntrypoint("cancel_release"),
+        CronExpression("* * * * *"),
+    )
+
+    @sm.schedule(str(key.entrypoint), str(key.expression))
+    async def handler(schedule: Schedule) -> None:
+        return
+
+    await queries.insert_schedule({key: timedelta(seconds=0)})
+    (sched,) = await queries.fetch_schedule({key: timedelta(seconds=0)})
+
+    release_started = asyncio.Event()
+    release_exited = asyncio.Event()
+
+    async def slow_set_schedule_queued(*args: object, **kwargs: object) -> None:
+        release_started.set()
+        try:
+            await asyncio.sleep(0.2)
+        finally:
+            release_exited.set()
+
+    monkeypatch.setattr(queries, "set_schedule_queued", slow_set_schedule_queued)
+
+    before_tasks = set(asyncio.all_tasks())
+    dispatch_task = asyncio.create_task(sm.dispatch(sm.registry[key], sched))
+    await asyncio.wait_for(release_started.wait(), timeout=2)
+
+    dispatch_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await dispatch_task
+
+    leaked = set(asyncio.all_tasks()) - before_tasks - {dispatch_task}
+    try:
+        assert release_exited.is_set(), (
+            "dispatch exited on cancel while set_schedule_queued was still running detached"
+        )
+        assert not leaked, f"detached task leaked after dispatch cancel: {leaked}"
+    finally:
+        if leaked:
+            await asyncio.gather(*leaked, return_exceptions=True)
