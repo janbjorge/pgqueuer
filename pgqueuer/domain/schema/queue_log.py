@@ -25,9 +25,14 @@ def queue_log_table(settings: DBSettings) -> Table:
 
 def queue_log_indexes(settings: DBSettings) -> tuple[Index, ...]:
     log = settings.queue_table_log
+    status = settings.queue_status_type
     return (
         index(f"{log}_not_aggregated", log, "USING btree ((1)) WHERE (NOT aggregated)"),
         index(f"{log}_created", log, "USING btree (created)"),
-        index(f"{log}_status", log, "USING btree (status)"),
+        index(
+            f"{log}_status",
+            log,
+            f"USING btree (created DESC) WHERE (status = 'exception'::{status})",
+        ),
         index(f"{log}_job_id_status", log, "USING btree (job_id, created DESC)"),
     )

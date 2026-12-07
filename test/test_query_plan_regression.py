@@ -544,3 +544,93 @@ async def test_limited_dequeue_generic_plan_cost_is_independent_of_backlog(
         f"generic dequeue plan cost grew from {costs[small_backlog]} at {small_backlog} "
         f"queued rows to {costs[bulk_rows()]} at {bulk_rows()}; the plan cannot see the batch limit"
     )
+
+
+@pytest.mark.parametrize(
+    ("successful_rows", "exception_rows"),
+    [(50_000, 50), (50_000, 5_000)],
+    ids=["rare_exceptions", "burst_exceptions"],
+)
+async def test_exception_logs_uses_partial_exception_created_index(
+    apgdriver: db.Driver,
+    successful_rows: int,
+    exception_rows: int,
+) -> None:
+    """exception_logs reads O(limit) rows through a partial exception index with no Sort."""
+    log_table = qb.DBSettings().queue_table_log
+    total_rows = successful_rows + exception_rows
+    limit = 25
+    await apgdriver.execute(
+        f"""
+        INSERT INTO {log_table} (created, job_id, status, priority, entrypoint)
+        SELECT NOW() - g * interval '1 second',
+               g,
+               CASE
+                   WHEN g > {successful_rows} THEN 'exception'::pgqueuer_status
+                   ELSE 'successful'::pgqueuer_status
+               END,
+               0,
+               'ep_' || (g % 4)
+        FROM generate_series(1, {total_rows}) g;
+        """
+    )
+    await apgdriver.execute(f"ANALYZE {log_table};")
+    (page_row,) = await apgdriver.fetch(
+        "SELECT relpages FROM pg_class WHERE oid = $1::regclass", log_table
+    )
+    pages = cell(page_row, "relpages", int)
+
+    sql = queries.Queries(apgdriver).qbq.build_failed_jobs_query()
+    nodes = await _analyze_nodes(apgdriver, sql, limit)
+    summary = [
+        (
+            n.get("Node Type"),
+            n.get("Index Name"),
+            n.get("Actual Rows"),
+            n.get("Rows Removed by Filter"),
+        )
+        for n in nodes
+    ]
+
+    assert not any(n.get("Node Type") == "Sort" for n in nodes), (
+        f"exception_logs sorted instead of reading in created DESC order; nodes={summary}"
+    )
+
+    index_scans = [
+        n
+        for n in nodes
+        if n.get("Relation Name") == log_table and "Index" in (n.get("Node Type") or "")
+    ]
+    assert index_scans, f"exception_logs did not use an index scan; nodes={summary}"
+    used_index = index_scans[0].get("Index Name")
+    assert isinstance(used_index, str)
+    (idx_row,) = await apgdriver.fetch(
+        """
+        SELECT idx.indpred IS NOT NULL AS is_partial
+        FROM pg_index idx
+        JOIN pg_class cls ON cls.oid = idx.indexrelid
+        WHERE cls.relname = $1
+        """,
+        used_index,
+    )
+    assert cell(idx_row, "is_partial", bool), (
+        f"exception_logs used non-partial index {used_index}; nodes={summary}"
+    )
+
+    log_scans = [n for n in nodes if n.get("Relation Name") == log_table]
+    read = sum(
+        (
+            n.get("Actual Rows", 0)
+            + n.get("Rows Removed by Filter", 0)
+            + n.get("Rows Removed by Index Recheck", 0)
+        )
+        * n.get("Actual Loops", 1)
+        for n in log_scans
+    )
+    assert read <= limit, (
+        f"exception_logs read {read} rows for limit={limit} out of {total_rows}; nodes={summary}"
+    )
+    blocks = nodes[0].get("Shared Hit Blocks", 0) + nodes[0].get("Shared Read Blocks", 0)
+    assert blocks < pages // 10, (
+        f"exception_logs touched {blocks} buffers on a {pages}-page table; nodes={summary}"
+    )
