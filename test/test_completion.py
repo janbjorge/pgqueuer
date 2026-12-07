@@ -209,6 +209,7 @@ async def test_debounce_runs_one_query_at_a_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """NOTIFYs during a slow status query coalesce into one follow-up query (#900)."""
+    (jid,) = await queries.enqueue(["fetch"], [None], [0])
     calls = 0
     job_status = queries.job_status
 
@@ -224,12 +225,15 @@ async def test_debounce_runs_one_query_at_a_time(
         queries=queries,
         refresh_interval=None,
         debounce=timedelta(milliseconds=10),
-    ):
+    ) as watcher:
+        waiter = watcher.wait_for(jid)
         for _ in range(20):
             await queries.emit_table_changed("update")
             await asyncio.sleep(0.02)
+        waiter.cancel()
+        await asyncio.sleep(0)
 
-    assert calls <= 3
+    assert 1 <= calls <= 3
 
 
 async def test_debounce_refreshes_after_notify_during_query(
@@ -265,10 +269,19 @@ async def test_completion_exit_removes_listener(
     queries: InMemoryQueries,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A closed watcher stops reacting to NOTIFYs (#886)."""
+    """A closed watcher unhooks its LISTEN callback and stops reacting to NOTIFYs (#886)."""
+    channel = queries.qbq.settings.channel
+    watchers: list[CompletionWatcher] = []
     for _ in range(3):
-        async with CompletionWatcher(queries=queries, refresh_interval=None):
-            pass
+        async with CompletionWatcher(queries=queries, refresh_interval=None) as watcher:
+            assert watcher._is_relevant_event in driver._listeners[channel]
+            watchers.append(watcher)
+
+    assert driver._listeners[channel] == []
+
+    # Even if a closed watcher held a waiter, NOTIFY no longer reaches it.
+    for watcher in watchers:
+        watcher.waiters[JobId(1)].append(asyncio.get_running_loop().create_future())
 
     calls = 0
 
@@ -313,3 +326,64 @@ def test_completion_driver_argument_is_deprecated(
     with pytest.warns(DeprecationWarning, match="driver argument of CompletionWatcher") as rec:
         CompletionWatcher(driver, queries=queries)
     assert rec[0].filename == __file__
+
+
+async def test_completion_cancelled_waiter_removed_from_waiters(
+    driver: InMemoryDriver,
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling a waiter removes it so later refreshes stop querying its job id."""
+    cancelled_id, active_id = await queries.enqueue(["fetch", "fetch"], [None, None], [0, 0])
+    queried: list[list[JobId]] = []
+    job_status = queries.job_status
+
+    async def recording_job_status(ids: list[JobId]) -> list[tuple[JobId, JOB_STATUS]]:
+        queried.append(list(ids))
+        return await job_status(ids)
+
+    monkeypatch.setattr(queries, "job_status", recording_job_status)
+
+    async with CompletionWatcher(
+        queries=queries,
+        refresh_interval=None,
+        debounce=timedelta(milliseconds=10),
+    ) as watcher:
+        cancelled = watcher.wait_for(cancelled_id)
+        active = watcher.wait_for(active_id)
+        cancelled.cancel()
+        await asyncio.sleep(0)
+
+        assert cancelled_id not in watcher.waiters
+        queried.clear()
+        await watcher._refresh_waiters()
+        assert queried == [[active_id]]
+
+        active.cancel()
+        await asyncio.sleep(0)
+        assert active_id not in watcher.waiters
+
+
+async def test_completion_empty_waiters_skips_job_status(
+    driver: InMemoryDriver,
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An idle watcher with no waiters does not query job_status on enter, NOTIFY, or poll."""
+    calls: list[list[JobId]] = []
+
+    async def recording_job_status(ids: list[JobId]) -> list[tuple[JobId, JOB_STATUS]]:
+        calls.append(list(ids))
+        return []
+
+    monkeypatch.setattr(queries, "job_status", recording_job_status)
+
+    async with CompletionWatcher(
+        queries=queries,
+        refresh_interval=timedelta(milliseconds=20),
+        debounce=timedelta(milliseconds=10),
+    ):
+        await queries.emit_table_changed("update")
+        await asyncio.sleep(0.08)
+
+    assert calls == []

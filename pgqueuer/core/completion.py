@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import warnings
 from collections import defaultdict
 from contextlib import suppress
@@ -119,11 +120,28 @@ class CompletionWatcher:
         """Return a Future that resolves when *jid* reaches a terminal state."""
         fut = cast("asyncio.Future[types.JOB_STATUS]", asyncio.get_running_loop().create_future())
         self.waiters[jid].append(fut)
+        fut.add_done_callback(functools.partial(self.discard_waiter, jid))
         self._schedule_refresh_waiters()
         return fut
 
+    def discard_waiter(
+        self,
+        jid: types.JobId,
+        fut: asyncio.Future[types.JOB_STATUS],
+    ) -> None:
+        """Remove *fut* from ``waiters`` once done, pruning empty job entries."""
+        waiters = self.waiters.get(jid)
+        if waiters is None:
+            return
+        with suppress(ValueError):
+            waiters.remove(fut)
+        if not waiters:
+            self.waiters.pop(jid, None)
+
     def _schedule_refresh_waiters(self) -> None:
         """(Re)arm debounce timer; coalesces multiple triggers into one query."""
+        if not self.waiters:
+            return
         self.refresh_requested = True
         if self.debounce_task and not self.debounce_task.done():
             return  # the running task picks the request up
@@ -168,6 +186,8 @@ class CompletionWatcher:
     async def _refresh_waiters(self) -> None:
         """Resolve Futures for waiting jobs that have reached a terminal state."""
         async with self.lock:
+            if not self.waiters:
+                return
             for jid, status in await self.queries.job_status(list(self.waiters.keys())):
                 if self._is_terminal(status):
                     for waiter in self.waiters.pop(jid, []):
