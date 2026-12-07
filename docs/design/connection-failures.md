@@ -23,7 +23,7 @@ supervisor                                                         reruns the fa
       │  ├─ health check, 10 s       ─► notify                     logged, ends run (opt-in)
       │  └─ log aggregation          ─► aggregate_logs             swallowed
       └─ SchedulerManager.run
-         ├─ loop, cron + 1 s         ─► fetch_schedule             raises, run ends
+         ├─ loop, cron + 1 s         ─► fetch_schedule             3 in a row: run ends
          ├─ dispatch                 ─► set_schedule_queued        logged
          └─ heartbeat loop, 1 s      ─► update_schedule_heartbeat  logged
 
@@ -41,14 +41,14 @@ Nothing reconnects in place. `Queries` and the drivers raise every error to the
 caller. The only exception is asyncpg's pool, which replaces its own query
 connections.
 
-A run ends at the first "raises, run ends", so how fast a drop is noticed
-depends on when each loop next wakes. The main loop wakes on a NOTIFY or after
-`dequeue_timeout`. The scheduler wakes at the next cron time plus 0.5 s, or every
-1.5 s when no schedules are registered. psycopg is faster than both: its
-watcher waits inside `notifies()`, so it fails at once and takes the next query
-with it. With `shutdown_on_listener_failure`, a failed health check also wakes
-the main loop and ends the run, which bounds detection at about 20 s: up to
-10 s until the next probe, plus its 10 s timeout.
+Either poll loop ends the run at its third failed poll in a row, so how fast a
+drop is noticed depends on when each loop next wakes. The main loop wakes on a NOTIFY or
+after `dequeue_timeout`. The scheduler wakes at the next cron time plus 0.5 s,
+or every 1.5 s when no schedules are registered, and 0.5 s after a failed poll.
+psycopg is faster than both: its watcher waits inside `notifies()`, so it fails
+at once and takes the next query with it. With `shutdown_on_listener_failure`,
+a failed health check also wakes the main loop and ends the run, which bounds
+detection at about 20 s: up to 10 s until the next probe, plus its 10 s timeout.
 
 An ended run stays ended unless `pgq run --restart-on-failure` or
 `pgqueuer.run(restart_on_failure=True)` reruns the factory. Both

@@ -229,6 +229,40 @@ async def test_scheduler_run_beats_while_draining_after_error(
     assert beats_after_failure >= 1
 
 
+async def test_scheduler_three_failed_polls_in_a_row_end_the_run(
+    scheduler: SchedulerManager,
+) -> None:
+    """A failed schedule poll is tried again; the third failure in a row ends the run."""
+    queries = scheduler.queries
+    assert isinstance(queries, InMemoryQueries)
+    fetch_schedule = queries.fetch_schedule
+    fails = [True, True, False, False, True, True, True]
+    calls = 0
+    ticks = 0
+
+    async def flaky_fetch(entrypoints: dict[CronExpressionEntrypoint, timedelta]) -> list[Schedule]:
+        nonlocal calls
+        calls += 1
+        if fails[calls - 1]:
+            raise RuntimeError("boom")
+        return await fetch_schedule(entrypoints)
+
+    queries.fetch_schedule = flaky_fetch
+
+    async def tick(schedule: Schedule) -> None:
+        nonlocal ticks
+        ticks += 1
+
+    scheduler.schedule("tick", "* * * * * *")(tick)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        async with asyncio.timeout(10):
+            await scheduler.run()
+
+    assert calls == len(fails)
+    assert ticks >= 1
+
+
 async def test_schedule_storage_and_retrieval(
     scheduler: SchedulerManager,
     mocker: Mock,
