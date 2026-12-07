@@ -12,7 +12,7 @@ from pgqueuer.adapters.persistence.query_helpers import cell
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.models import Job
 from pgqueuer.qm import QueueManager
-from pgqueuer.types import JobId
+from pgqueuer.types import JobId, QueueManagerId
 
 # Buffer timing is challenging due to built-in jitter, which helps avoid too
 # much concurrent writing.
@@ -100,7 +100,11 @@ async def test_job_not_retried_while_running(
     calls = 0
     qm = QueueManager(queries.Queries(apgdriver))
 
-    async def no_heartbeat(job_ids: list[JobId]) -> None:
+    async def no_heartbeat(
+        job_ids: list[JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None:
         return None
 
     # No heartbeat lands, so the running job goes stale and the worker's own dequeue re-picks it.

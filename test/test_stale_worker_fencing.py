@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -199,3 +200,153 @@ async def test_stale_recovery_bypasses_concurrency_limit(queries: InMemoryQuerie
         10, serial, QueueManagerId(uuid.uuid4()), None, heartbeat_timeout=heartbeat_timeout
     )
     assert [j.id for j in jobs_b] == [leaked.id]
+
+
+async def stop_worker(
+    qm: QueueManager,
+    release: asyncio.Event,
+    task: asyncio.Task[None],
+) -> None:
+    release.set()
+    qm.shutdown.set()
+    await task
+
+
+async def test_stale_worker_heartbeat_does_not_refresh_taken_over_job_postgres(
+    apgdriver: AsyncpgDriver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Worker A's heartbeat must not refresh Worker B's claim after takeover."""
+    queries = Queries(apgdriver)
+    (job_id,) = await queries.enqueue(["ep"], [None], [0])
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    qm_a = QueueManager(queries)
+
+    @qm_a.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        started.set()
+        await release.wait()
+
+    async with AsyncExitStack() as stack:
+        worker_a = asyncio.create_task(
+            qm_a.run(
+                batch_size=1,
+                max_concurrent_tasks=1,
+                dequeue_timeout=timedelta(seconds=30),
+                heartbeat_timeout=timedelta(milliseconds=300),
+            )
+        )
+        stack.push_async_callback(stop_worker, qm_a, release, worker_a)
+
+        async with asyncio.timeout(5):
+            await started.wait()
+        await asyncio.sleep(0.02)
+
+        await apgdriver.execute(
+            f"""
+            UPDATE {queries.qbq.qualified.queue_table}
+            SET heartbeat = NOW() - interval '1 hour'
+            WHERE id = $1
+            """,
+            job_id,
+        )
+
+        worker_b = QueueManagerId(uuid.uuid4())
+        (taken_over,) = await dequeue_as(queries, worker_b)
+        assert taken_over.id == job_id
+        assert taken_over.queue_manager_id == worker_b
+
+        await apgdriver.execute(
+            f"""
+            UPDATE {queries.qbq.qualified.queue_table}
+            SET heartbeat = NOW() - interval '1 hour'
+            WHERE id = $1
+            """,
+            job_id,
+        )
+        row_before = await queries.queue_job_by_id(job_id)
+        assert row_before is not None
+        stale_heartbeat = row_before.heartbeat
+
+        beat_after_takeover = asyncio.Event()
+        original_update_heartbeat = queries.update_heartbeat
+
+        async def spy_update_heartbeat(*args: Any, **kwargs: Any) -> None:
+            await original_update_heartbeat(*args, **kwargs)
+            beat_after_takeover.set()
+
+        monkeypatch.setattr(queries, "update_heartbeat", spy_update_heartbeat)
+
+        async with asyncio.timeout(5):
+            await beat_after_takeover.wait()
+
+        row_after = await queries.queue_job_by_id(job_id)
+        assert row_after is not None
+        assert row_after.queue_manager_id == worker_b
+        assert row_after.heartbeat == stale_heartbeat
+
+        recovered = await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
+        assert [j.id for j in recovered] == [job_id]
+
+
+async def test_in_memory_stale_worker_heartbeat_does_not_refresh_taken_over_job(
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """InMemory Worker A's heartbeat must not refresh Worker B's claim after takeover."""
+    (job_id,) = await queries.enqueue(["ep"], [None], [0])
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    qm_a = QueueManager(queries)
+
+    @qm_a.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        started.set()
+        await release.wait()
+
+    async with AsyncExitStack() as stack:
+        worker_a = asyncio.create_task(
+            qm_a.run(
+                batch_size=1,
+                max_concurrent_tasks=1,
+                dequeue_timeout=timedelta(seconds=30),
+                heartbeat_timeout=timedelta(milliseconds=300),
+            )
+        )
+        stack.push_async_callback(stop_worker, qm_a, release, worker_a)
+
+        async with asyncio.timeout(5):
+            await started.wait()
+        await asyncio.sleep(0.02)
+
+        queries.jobs[int(job_id)].heartbeat = datetime(2000, 1, 1, tzinfo=UTC)
+
+        worker_b = QueueManagerId(uuid.uuid4())
+        (taken_over,) = await dequeue_as(queries, worker_b)
+        assert taken_over.id == job_id
+        assert taken_over.queue_manager_id == worker_b
+
+        stale_heartbeat = datetime(2000, 1, 1, tzinfo=UTC)
+        queries.jobs[int(job_id)].heartbeat = stale_heartbeat
+
+        beat_after_takeover = asyncio.Event()
+        original_update_heartbeat = queries.update_heartbeat
+
+        async def spy_update_heartbeat(*args: Any, **kwargs: Any) -> None:
+            await original_update_heartbeat(*args, **kwargs)
+            beat_after_takeover.set()
+
+        monkeypatch.setattr(queries, "update_heartbeat", spy_update_heartbeat)
+
+        async with asyncio.timeout(5):
+            await beat_after_takeover.wait()
+
+        row_after = queries.jobs[int(job_id)]
+        assert row_after.queue_manager_id == worker_b
+        assert row_after.heartbeat == stale_heartbeat
+
+        recovered = await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
+        assert [j.id for j in recovered] == [job_id]
