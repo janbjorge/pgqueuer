@@ -484,19 +484,23 @@ class QueryQueueBuilder:
     def build_aggregate_log_data_to_statistics_query(self, advisory_lock: bool = False) -> str:
         """Fold unaggregated log rows into per-second statistics buckets.
 
-        A single-row ``guard`` CTE gates the whole statement. With
-        ``advisory_lock=True`` its ``proceed`` column is a
-        ``pg_try_advisory_xact_lock``, so concurrent workers serialize on
-        aggregation (losers see ``proceed = FALSE`` and no-op) -- used by the
-        periodic background task. Without it ``proceed`` is an unconditional
-        ``TRUE`` (the on-demand ``log_statistics`` read path).
+        A single-row ``guard`` CTE gates the whole statement on the per-table
+        transaction advisory lock. With ``advisory_lock=True`` (the periodic
+        background task), ``pg_try_advisory_xact_lock`` is non-blocking so
+        losers see ``proceed = FALSE`` and no-op. With ``advisory_lock=False``
+        (on-demand stats reads), ``pg_advisory_xact_lock`` blocks so readers
+        serialize cleanly with background aggregation and each other.
 
         Counts come from the rows this statement's UPDATE flagged, so a row
         another aggregation flagged first is not counted twice.
         """
         log = self.qualified.queue_table_log
         stats = self.qualified.statistics_table
-        proceed = f"pg_try_advisory_xact_lock(hashtext('{stats}'))" if advisory_lock else "TRUE"
+        proceed = (
+            f"pg_try_advisory_xact_lock(hashtext('{stats}'))"
+            if advisory_lock
+            else f"pg_advisory_xact_lock(hashtext('{stats}')) IS NOT NULL"
+        )
         return f"""WITH guard AS (
             SELECT {proceed} AS proceed
         ),

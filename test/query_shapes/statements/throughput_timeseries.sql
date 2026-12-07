@@ -1,6 +1,6 @@
 -- statement 1
 WITH guard AS (
-    SELECT TRUE AS proceed
+    SELECT pg_advisory_xact_lock(hashtext('pgqueuer_statistics')) IS NOT NULL AS proceed
 ),
 updated_logs AS (
     UPDATE pgqueuer_log
