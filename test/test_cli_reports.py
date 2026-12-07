@@ -343,3 +343,92 @@ def test_cli_report_json_keeps_the_instant(
     assert value == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     # asyncpg hands back UTC; psycopg hands back the session zone PGTZ asked for (EST).
     assert value.utcoffset() == (timedelta(hours=-5) if factory else timedelta(0))
+
+
+def test_cli_failed_table_renders_headers_and_rows(dsn: str, pgdriver: db.SyncDriver) -> None:
+    env = env_from_dsn(dsn)
+    (job_id,) = queries.SyncQueries(pgdriver).enqueue("ep", b"\x80\xff\x00")
+    pgdriver.fetch(f"UPDATE {DBSettings().queue_table} SET status = 'failed' RETURNING id")
+
+    result = CliRunner().invoke(create_app(), ["failed"], env=env)
+
+    assert result.exit_code == 0, result.output
+    for token in ("ID", "Entrypoint", "Attempts", "Created", "Payload bytes", str(job_id), "ep"):
+        assert token in result.stdout
+    assert re.search(rf"\b{job_id}\b.*\bep\b.*\b3\b", result.stdout)
+
+
+def test_cli_stale_table_renders_headers_and_rows(dsn: str, pgdriver: db.SyncDriver) -> None:
+    env = env_from_dsn(dsn)
+    q = queries.SyncQueries(pgdriver)
+    (stale_id,) = q.enqueue("ep", None)
+    qm_id = uuid.uuid4()
+    table = DBSettings().queue_table
+    pgdriver.fetch(
+        f"UPDATE {table} SET status = 'picked', queue_manager_id = '{qm_id}', "
+        f"heartbeat = NOW() - interval '1 hour' WHERE id = {stale_id} RETURNING id"
+    )
+
+    result = CliRunner().invoke(create_app(), ["stale", "--threshold", "60"], env=env)
+
+    assert result.exit_code == 0, result.output
+    for token in (
+        "ID",
+        "Entrypoint",
+        "Queue manager",
+        "Heartbeat",
+        "Seconds since heartbeat",
+        str(stale_id),
+        "ep",
+        str(qm_id),
+    ):
+        assert token in result.stdout
+
+
+def test_cli_workers_table_renders_headers_and_rows(dsn: str, pgdriver: db.SyncDriver) -> None:
+    env = env_from_dsn(dsn)
+    q = queries.SyncQueries(pgdriver)
+    q.enqueue("a", None)
+    q.enqueue("b", None)
+    qm_id = uuid.uuid4()
+    pgdriver.fetch(
+        f"UPDATE {DBSettings().queue_table} SET status = 'picked', "
+        f"queue_manager_id = '{qm_id}' RETURNING id"
+    )
+
+    result = CliRunner().invoke(create_app(), ["workers"], env=env)
+
+    assert result.exit_code == 0, result.output
+    for token in (
+        "Queue manager",
+        "Picked jobs",
+        "Oldest heartbeat",
+        "Newest heartbeat",
+        "Entrypoints",
+        str(qm_id),
+    ):
+        assert token in result.stdout
+    assert "a, b" in result.stdout or "b, a" in result.stdout
+
+
+def test_cli_backlog_table_renders_headers_and_rows(dsn: str, pgdriver: db.SyncDriver) -> None:
+    env = env_from_dsn(dsn)
+    q = queries.SyncQueries(pgdriver)
+    q.enqueue("a", None)
+    q.enqueue("a", None)
+    pgdriver.fetch(
+        f"UPDATE {DBSettings().queue_table} SET created = NOW() - interval '1 hour' RETURNING id"
+    )
+
+    result = CliRunner().invoke(create_app(), ["backlog"], env=env)
+
+    assert result.exit_code == 0, result.output
+    for token in (
+        "Entrypoint",
+        "Queued",
+        "Oldest created",
+        "Oldest age (s)",
+        "Average age (s)",
+    ):
+        assert token in result.stdout
+    assert re.search(r"\ba\b.*\b2\b", result.stdout)
