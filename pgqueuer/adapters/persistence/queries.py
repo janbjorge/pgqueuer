@@ -487,7 +487,7 @@ class Queries:
             [None] * len(unique_ids),
             [None] * len(unique_ids),
         )
-        await self.notify_job_cancellation(unique_ids)
+        await self.notify_job_cancellation(ids)
 
     async def queue_size(self) -> list[models.QueueStatistics]:
         """Per-(entrypoint, priority, status) queue counts."""
