@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import logging
 from collections.abc import AsyncGenerator, Generator, Mapping
@@ -481,16 +480,14 @@ class Queries:
         """
         # The log query writes one row per input id, so each id must occur once.
         unique_ids = list(dict.fromkeys(ids))
-        await asyncio.gather(
-            self.driver.execute(
-                self.qbq.build_log_job_query(),
-                unique_ids,
-                ["canceled"] * len(unique_ids),
-                [None] * len(unique_ids),
-                [None] * len(unique_ids),
-            ),
-            self.notify_job_cancellation(ids),
+        await self.driver.execute(
+            self.qbq.build_log_job_query(),
+            unique_ids,
+            ["canceled"] * len(unique_ids),
+            [None] * len(unique_ids),
+            [None] * len(unique_ids),
         )
+        await self.notify_job_cancellation(ids)
 
     async def queue_size(self) -> list[models.QueueStatistics]:
         """Per-(entrypoint, priority, status) queue counts."""

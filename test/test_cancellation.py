@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 
 from pgqueuer import db
-from pgqueuer.adapters.inmemory import InMemoryQueries
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.errors import RetryRequested
 from pgqueuer.models import AnyEvent, CancellationEvent, Job
 from pgqueuer.qm import QueueManager
@@ -151,3 +151,23 @@ async def test_cancel_logs_a_repeated_id_once(apgdriver: db.Driver) -> None:
     await q.mark_job_as_cancelled([jid, jid])
 
     assert [log.job_id for log in await q.queue_log() if log.status == "canceled"] == [jid]
+
+
+async def test_cancel_does_not_notify_when_the_update_fails() -> None:
+    driver = InMemoryDriver()
+    notified: list[str] = []
+
+    async def execute(query: str, *args: object) -> str:
+        await asyncio.sleep(0)
+        raise RuntimeError("db failed")
+
+    async def notify(channel: str, payload: str) -> None:
+        notified.append(payload)
+
+    driver.execute = execute
+    driver.notify = notify
+
+    with pytest.raises(RuntimeError, match="db failed"):
+        await Queries(driver).mark_job_as_cancelled([JobId(1)])
+
+    assert notified == []

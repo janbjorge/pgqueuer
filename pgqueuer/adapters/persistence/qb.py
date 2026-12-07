@@ -550,7 +550,7 @@ class QueryQueueBuilder:
         return f"""WITH requeued AS (
             UPDATE {self.qualified.queue_table}
             SET status = 'queued', execute_after = NOW(), updated = NOW(),
-                attempts = 0, queue_manager_id = NULL
+                attempts = 0, queue_manager_id = NULL, cancel_requested = NULL
             WHERE id = ANY($1::bigint[]) AND status = 'failed'
             RETURNING id, entrypoint, priority
         )

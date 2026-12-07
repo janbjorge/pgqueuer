@@ -342,6 +342,22 @@ async def test_requeue_keeps_dedupe_key(apgdriver: AsyncpgDriver) -> None:
     assert await run(memory) == await run(postgres)
 
 
+async def test_requeue_clears_cancel_requested(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> datetime | None:
+        job_id = as_id(await q.enqueue("ep", b"x"))
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        await q.mark_job_as_cancelled([job_id])
+        await q.log_jobs([(job, "failed", None)])
+        await q.requeue_jobs([job_id])
+        row = await q.queue_job_by_id(job_id)
+        assert row is not None
+        return row.cancel_requested
+
+    assert (await run(memory), await run(postgres)) == (None, None)
+
+
 async def test_requeue_conflict_matches(apgdriver: AsyncpgDriver) -> None:
     memory, postgres = pair(apgdriver)
 
