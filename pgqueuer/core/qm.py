@@ -510,6 +510,7 @@ class QueueManager:
                 # flush; see docs/guides/heartbeat.md.
                 timeout=heartbeat_timeout / 8,
                 repository=self.queries,
+                queue_manager_id=self.queue_manager_id,
             ) as hbuff,
             # This stack removes the listener after the jobs stop.
             AsyncExitStack() as listener_cleanup,

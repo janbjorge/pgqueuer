@@ -139,7 +139,12 @@ class QueueRepositoryPort(Protocol):
 
     async def mark_job_as_cancelled(self, ids: list[types.JobId]) -> None: ...
 
-    async def update_heartbeat(self, job_ids: list[types.JobId]) -> None: ...
+    async def update_heartbeat(
+        self,
+        job_ids: list[types.JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None: ...
 
     async def queued_work(self, entrypoints: list[QueueEntrypoint]) -> int: ...
 
