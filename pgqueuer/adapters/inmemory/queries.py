@@ -314,8 +314,9 @@ class InMemoryQueries:
         return self.job_table.list_failed(limit, order)
 
     async def mark_job_as_cancelled(self, ids: list[JobId]) -> None:
+        unique_ids = list(dict.fromkeys(ids))
         now = utc_now()
-        for row in self.job_table.cancel(ids, now):
+        for row in self.job_table.cancel(unique_ids, now):
             self.logs.append(
                 created=now,
                 job_id=row.id,
@@ -324,7 +325,7 @@ class InMemoryQueries:
                 entrypoint=row.entrypoint,
                 traceback=None,
             )
-        await self.notify_job_cancellation(ids)
+        await self.notify_job_cancellation(unique_ids)
 
     async def clear_queue(self, entrypoint: str | list[str] | None = None) -> None:
         now = utc_now()

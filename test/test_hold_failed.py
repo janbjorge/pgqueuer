@@ -9,9 +9,10 @@ from datetime import timedelta
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.executors import DatabaseRetryEntrypointExecutor
+from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.models import Job
-from pgqueuer.domain.types import QueueEntrypoint, QueueExecutionMode, QueueManagerId
+from pgqueuer.domain.types import JobId, QueueEntrypoint, QueueExecutionMode, QueueManagerId
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.queries import Queries
 
@@ -205,3 +206,78 @@ async def test_pg_failed_releases_dedupe_key(apgdriver: AsyncpgDriver) -> None:
     # is excluded from the unique index (status IN ('queued', 'picked')).
     ids = await queries.enqueue("dedupe_hold", b"second", priority=1, dedupe_key="dk1")
     assert len(ids) == 1
+
+
+async def test_inmemory_requeue_clears_cancel_requested(queries: InMemoryQueries) -> None:
+    """Re-queuing a failed job that had cancel_requested set clears it so it executes."""
+    await queries.enqueue("ep", b"payload", priority=1)
+    qm_id = QueueManagerId(uuid.uuid4())
+    (job,) = await queries.dequeue(
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+    )
+
+    await queries.mark_job_as_cancelled([job.id])
+    picked_row = await queries.queue_job_by_id(job.id)
+    assert picked_row is not None
+    assert picked_row.cancel_requested is not None
+
+    await queries.log_jobs([(job, "failed", None)])
+    await queries.requeue_jobs([job.id])
+
+    requeued = await queries.queue_job_by_id(job.id)
+    assert requeued is not None
+
+    qm = QueueManager(queries)
+    ran: list[JobId] = []
+
+    @qm.entrypoint("ep")
+    async def handler(j: Job) -> None:
+        ran.append(j.id)
+
+    async with asyncio.timeout(5):
+        await qm.run(dequeue_timeout=timedelta(seconds=0.1), mode=QueueExecutionMode.drain)
+
+    status = await queries.job_status([job.id])
+    assert (requeued.cancel_requested, ran, status) == (
+        None,
+        [job.id],
+        [(job.id, "successful")],
+    )
+
+
+async def test_requeue_clears_cancel_requested_postgres(apgdriver: AsyncpgDriver) -> None:
+    """Re-queuing a failed job in Postgres clears cancel_requested so it executes."""
+    queries = Queries(apgdriver)
+    await queries.enqueue("ep", b"payload", priority=1)
+    qm_id = QueueManagerId(uuid.uuid4())
+    (job,) = await queries.dequeue(
+        10, {QueueEntrypoint("ep"): ep()}, qm_id, None, heartbeat_timeout=timedelta(seconds=30)
+    )
+
+    await queries.mark_job_as_cancelled([job.id])
+    picked_row = await queries.queue_job_by_id(job.id)
+    assert picked_row is not None
+    assert picked_row.cancel_requested is not None
+
+    await queries.log_jobs([(job, "failed", None)])
+    await queries.requeue_jobs([job.id])
+
+    requeued = await queries.queue_job_by_id(job.id)
+    assert requeued is not None
+
+    qm = QueueManager(queries)
+    ran: list[JobId] = []
+
+    @qm.entrypoint("ep")
+    async def handler(j: Job) -> None:
+        ran.append(j.id)
+
+    async with asyncio.timeout(5):
+        await qm.run(dequeue_timeout=timedelta(seconds=0.1), mode=QueueExecutionMode.drain)
+
+    status = await queries.job_status([job.id])
+    assert (requeued.cancel_requested, ran, status) == (
+        None,
+        [job.id],
+        [(job.id, "successful")],
+    )

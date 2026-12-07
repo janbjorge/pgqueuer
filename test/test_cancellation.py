@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import asyncio
 from datetime import timedelta
+from typing import Self
 
 import pytest
 
@@ -7,6 +10,7 @@ from pgqueuer import db
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.errors import RetryRequested
 from pgqueuer.models import AnyEvent, CancellationEvent, Job
+from pgqueuer.ports.driver import NotifyCallback
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
 from pgqueuer.types import JobId, QueueExecutionMode
@@ -151,3 +155,85 @@ async def test_cancel_logs_a_repeated_id_once(apgdriver: db.Driver) -> None:
     await q.mark_job_as_cancelled([jid, jid])
 
     assert [log.job_id for log in await q.queue_log() if log.status == "canceled"] == [jid]
+
+
+class RecordingCancelDriver(db.Driver):
+    """Driver double recording execute/notify ordering and payloads."""
+
+    def __init__(
+        self,
+        *,
+        fail_execute: Exception | None = None,
+        yield_in_execute: bool = False,
+    ) -> None:
+        self.fail_execute = fail_execute
+        self.yield_in_execute = yield_in_execute
+        self.events: list[str] = []
+        self.notified_payloads: list[str] = []
+        self.shutdown_event = asyncio.Event()
+
+    async def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
+        raise NotImplementedError
+
+    async def execute(self, query: str, *args: object) -> str:
+        self.events.append("execute:start")
+        if self.yield_in_execute:
+            await asyncio.sleep(0)
+        if self.fail_execute is not None:
+            raise self.fail_execute
+        self.events.append("execute:end")
+        return ""
+
+    async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
+        raise NotImplementedError
+
+    async def notify(self, channel: str, payload: str) -> None:
+        self.events.append("notify")
+        self.notified_payloads.append(payload)
+
+    @property
+    def shutdown(self) -> asyncio.Event:
+        return self.shutdown_event
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
+async def test_mark_job_as_cancelled_executes_before_notifying() -> None:
+    """DB execute must complete before cancellation NOTIFY is sent."""
+    driver = RecordingCancelDriver(yield_in_execute=True)
+    q = Queries(driver)
+
+    await q.mark_job_as_cancelled([JobId(1)])
+
+    assert driver.events == ["execute:start", "execute:end", "notify"]
+
+
+async def test_mark_job_as_cancelled_does_not_notify_when_execute_fails() -> None:
+    """No cancellation NOTIFY may be sent when DB execute raises."""
+    driver = RecordingCancelDriver(
+        fail_execute=RuntimeError("db failed"),
+        yield_in_execute=True,
+    )
+    q = Queries(driver)
+
+    with pytest.raises(RuntimeError, match="db failed"):
+        await q.mark_job_as_cancelled([JobId(1)])
+
+    assert driver.notified_payloads == []
+
+
+async def test_mark_job_as_cancelled_deduplicates_notified_ids() -> None:
+    """Cancellation NOTIFY payload must deduplicate repeated job IDs."""
+    driver = RecordingCancelDriver()
+    q = Queries(driver)
+
+    await q.mark_job_as_cancelled([JobId(7), JobId(7)])
+
+    assert len(driver.notified_payloads) == 1
+    event = AnyEvent.model_validate_json(driver.notified_payloads[0]).root
+    assert isinstance(event, CancellationEvent)
+    assert event.ids == [JobId(7)]
