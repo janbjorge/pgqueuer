@@ -217,6 +217,50 @@ class TestPages:
         failures_page = (await client.get("/failures")).text
         assert "held_ep" in failures_page
 
+    @pytest.mark.parametrize("path", ["/", "/partials/overview"])
+    async def test_overview_queries_queue_age_once(
+        self,
+        client: httpx.AsyncClient,
+        queries: InMemoryQueries,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+    ) -> None:
+        original_queue_age = queries.queue_age
+        calls = 0
+
+        async def tracked_queue_age() -> list[models.QueueAgeStats]:
+            nonlocal calls
+            calls += 1
+            return await original_queue_age()
+
+        monkeypatch.setattr(queries, "queue_age", tracked_queue_age)
+
+        response = await client.get(path)
+        assert response.status_code == 200
+        assert calls == 1
+
+    @pytest.mark.parametrize("path", ["/", "/partials/overview"])
+    async def test_overview_aggregates_logs_once(
+        self,
+        client: httpx.AsyncClient,
+        queries: InMemoryQueries,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+    ) -> None:
+        original_aggregate = queries.logs.aggregate
+        calls = 0
+
+        def tracked_aggregate() -> None:
+            nonlocal calls
+            calls += 1
+            original_aggregate()
+
+        monkeypatch.setattr(queries.logs, "aggregate", tracked_aggregate)
+
+        response = await client.get(path)
+        assert response.status_code == 200
+        assert calls == 1
+
 
 class TestActions:
     async def test_cancel_job(self, client: httpx.AsyncClient, queries: InMemoryQueries) -> None:
@@ -492,6 +536,27 @@ class TestChartSlots:
         assert len(slots) == 60
         assert slots[0].start == self.now() - timedelta(hours=1)
         assert slots[-1].end == self.now()
+
+    def test_mid_minute_end_preserves_oldest_overlapping_bucket_and_drops_older(self) -> None:
+        end = datetime(2026, 7, 19, 12, 0, 30, tzinfo=UTC)
+        # Window is [11:00:30, 12:00:30]; a job at 11:00:45 is binned to 11:00:00.
+        series = [
+            models.ThroughputBucket(
+                bucket=datetime(2026, 7, 19, 11, 0, 0, tzinfo=UTC),
+                entrypoint=QueueEntrypoint("ep"),
+                status="successful",
+                count=3,
+            ),
+            models.ThroughputBucket(
+                bucket=datetime(2026, 7, 19, 10, 30, 0, tzinfo=UTC),
+                entrypoint=QueueEntrypoint("ep"),
+                status="successful",
+                count=5,
+            ),
+        ]
+        slots = chart_slots(series, timedelta(hours=1), end=end)
+        assert slots[0].successful == 3
+        assert sum(s.successful for s in slots) == 3
 
 
 class TestThroughputChartSvg:

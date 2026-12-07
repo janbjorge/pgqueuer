@@ -8,6 +8,7 @@ consume them instead of talking to SQL or ``Queries`` directly.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
 from pgqueuer.domain import models, types
@@ -36,6 +37,35 @@ def check_bucket(bucket: timedelta | None) -> timedelta:
     if bucket < timedelta(seconds=1) or bucket % timedelta(seconds=1):
         raise ValueError(f"bucket must be a whole number of seconds, at least one: {bucket!r}")
     return bucket
+
+
+@dataclasses.dataclass(frozen=True)
+class OverviewDetail:
+    """Overview snapshot paired with the backlog ages and throughput buckets used to build it."""
+
+    snapshot: models.OverviewSnapshot
+    ages: list[models.QueueAgeStats]
+    timeseries: list[models.ThroughputBucket]
+
+
+def build_overview_snapshot(
+    sizes: Sequence[models.QueueStatistics],
+    ages: Sequence[models.QueueAgeStats],
+    workers: Sequence[models.ActiveWorker],
+    status_totals: Mapping[types.JOB_STATUS, int],
+) -> models.OverviewSnapshot:
+    return models.OverviewSnapshot(
+        queued_total=sum(s.count for s in sizes if s.status == "queued"),
+        picked_total=sum(s.count for s in sizes if s.status == "picked"),
+        failed_total=sum(s.count for s in sizes if s.status == "failed"),
+        active_workers=len(workers),
+        oldest_queued_age_seconds=max(
+            (a.oldest_age_seconds for a in ages),
+            default=None,
+        ),
+        exceptions_recent=status_totals.get("exception", 0),
+        failed_recent=status_totals.get("failed", 0),
+    )
 
 
 @dataclasses.dataclass
@@ -121,17 +151,25 @@ class InsightsService:
         ages = await self.repository.queue_age()
         workers = await self.repository.active_workers()
         throughput = await self.repository.throughput_summary(clamp_window(last))
-        return models.OverviewSnapshot(
-            queued_total=sum(s.count for s in sizes if s.status == "queued"),
-            picked_total=sum(s.count for s in sizes if s.status == "picked"),
-            failed_total=sum(s.count for s in sizes if s.status == "failed"),
-            active_workers=len(workers),
-            oldest_queued_age_seconds=max(
-                (a.oldest_age_seconds for a in ages),
-                default=None,
-            ),
-            exceptions_recent=sum(t.total_count for t in throughput if t.status == "exception"),
-            failed_recent=sum(t.total_count for t in throughput if t.status == "failed"),
+        status_totals: dict[types.JOB_STATUS, int] = {}
+        for t in throughput:
+            status_totals[t.status] = status_totals.get(t.status, 0) + t.total_count
+        return build_overview_snapshot(sizes, ages, workers, status_totals)
+
+    async def overview_detail(self, last: timedelta | None = None) -> OverviewDetail:
+        """Headline numbers, per-entrypoint ages, and throughput buckets from one pass."""
+        window = clamp_window(last)
+        sizes = await self.repository.queue_size()
+        ages = await self.repository.queue_age()
+        workers = await self.repository.active_workers()
+        timeseries = await self.repository.throughput_timeseries(window)
+        status_totals: dict[types.JOB_STATUS, int] = {}
+        for t in timeseries:
+            status_totals[t.status] = status_totals.get(t.status, 0) + t.count
+        return OverviewDetail(
+            snapshot=build_overview_snapshot(sizes, ages, workers, status_totals),
+            ages=ages,
+            timeseries=timeseries,
         )
 
     async def entrypoint_stats(
@@ -145,7 +183,6 @@ class InsightsService:
         durations = {
             d.entrypoint: d for d in await self.repository.job_duration_percentiles(window)
         }
-        throughput = await self.repository.throughput_summary(window)
         timeseries = await self.repository.throughput_timeseries(window)
         # One end for every row, so all sparklines share a time axis.
         now = models.utc_now()
@@ -154,18 +191,18 @@ class InsightsService:
             {s.entrypoint for s in sizes}
             | set(ages)
             | set(durations)
-            | {t.entrypoint for t in throughput}
+            | {t.entrypoint for t in timeseries}
         )
 
         terminal = {"successful", "exception", "canceled", "failed"}
         stats = []
         for ep in entrypoints:
             processed = sum(
-                t.total_count for t in throughput if t.entrypoint == ep and t.status in terminal
+                t.count for t in timeseries if t.entrypoint == ep and t.status in terminal
             )
             exceptions = sum(
-                t.total_count
-                for t in throughput
+                t.count
+                for t in timeseries
                 if t.entrypoint == ep and t.status in ("exception", "failed")
             )
             duration = durations.get(ep)

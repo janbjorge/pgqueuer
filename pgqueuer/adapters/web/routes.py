@@ -115,6 +115,7 @@ def chart_slots(
     window: timedelta,
     end: datetime,
     slots: int = 60,
+    bucket_width: timedelta = timedelta(minutes=1),
 ) -> list[ChartSlot]:
     """Fold terminal-status buckets into *slots* stacked columns ending at *end*."""
     series = {
@@ -130,10 +131,10 @@ def chart_slots(
     ]
     for t in timeseries:
         key = series.get(t.status)
-        if key is None or t.bucket < start or t.bucket > end:
+        if key is None or t.bucket + bucket_width <= start or t.bucket > end:
             continue
         offset = (t.bucket - start).total_seconds() / span
-        counts[min(int(offset * slots), slots - 1)][key] += t.count
+        counts[max(0, min(int(offset * slots), slots - 1))][key] += t.count
     step = window / slots
     return [
         ChartSlot(
@@ -308,14 +309,15 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
 
     async def overview_context(insights: InsightsService) -> dict[str, object]:
         window = timedelta(hours=1)
+        detail = await insights.overview_detail(window)
         slots = chart_slots(
-            await insights.throughput_timeseries(window),
+            detail.timeseries,
             window,
             end=datetime.now(UTC),
         )
         return {
-            "snapshot": await insights.overview(),
-            "ages": await insights.queue_age(),
+            "snapshot": detail.snapshot,
+            "ages": detail.ages,
             "chart_svg": throughput_chart_svg(slots),
             "chart_totals": {
                 "successful": sum(s.successful for s in slots),

@@ -130,6 +130,46 @@ class TestInsightsService:
         assert snapshot.exceptions_recent == 1
         assert snapshot.failed_recent == 1
 
+    async def test_overview_detail_returns_snapshot_ages_and_timeseries_in_one_pass(
+        self,
+        queries: InMemoryQueries,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await queries.enqueue(["ep", "ep", "ep"], [None] * 3, [0] * 3)
+        jobs = await dequeue_all(queries, "ep")
+        await queries.enqueue("queued_ep", None)
+        await queries.log_jobs([(jobs[0], "exception", None), (jobs[1], "failed", None)])
+
+        original_queue_age = queries.queue_age
+        original_aggregate = queries.logs.aggregate
+        age_calls = 0
+        aggregate_calls = 0
+
+        async def tracked_queue_age() -> list[models.QueueAgeStats]:
+            nonlocal age_calls
+            age_calls += 1
+            return await original_queue_age()
+
+        def tracked_aggregate() -> None:
+            nonlocal aggregate_calls
+            aggregate_calls += 1
+            original_aggregate()
+
+        monkeypatch.setattr(queries, "queue_age", tracked_queue_age)
+        monkeypatch.setattr(queries.logs, "aggregate", tracked_aggregate)
+
+        detail = await InsightsService(queries).overview_detail()
+        assert age_calls == 1
+        assert aggregate_calls == 1
+        assert detail.snapshot.queued_total == 1
+        assert detail.snapshot.picked_total == 1
+        assert detail.snapshot.failed_total == 1
+        assert detail.snapshot.exceptions_recent == 1
+        assert detail.snapshot.failed_recent == 1
+        assert [a.entrypoint for a in detail.ages] == ["queued_ep"]
+        assert sum(b.count for b in detail.timeseries if b.status == "exception") == 1
+        assert sum(b.count for b in detail.timeseries if b.status == "failed") == 1
+
     async def test_queue_age_groups_by_entrypoint(self, queries: InMemoryQueries) -> None:
         await queries.enqueue(["ep_a", "ep_a", "ep_b"], [None] * 3, [0] * 3)
         ages = await InsightsService(queries).queue_age()
@@ -160,6 +200,30 @@ class TestInsightsService:
         assert stat.completed == 2
         assert stat.failure_rate == pytest.approx(0.5)
         assert sum(stat.sparkline) == 2
+
+    async def test_entrypoint_stats_aggregates_logs_once(
+        self,
+        queries: InMemoryQueries,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await queries.enqueue("ep", None)
+        (job,) = await dequeue_all(queries, "ep")
+        await queries.log_jobs([(job, "successful", None)])
+
+        original_aggregate = queries.logs.aggregate
+        calls = 0
+
+        def tracked_aggregate() -> None:
+            nonlocal calls
+            calls += 1
+            original_aggregate()
+
+        monkeypatch.setattr(queries.logs, "aggregate", tracked_aggregate)
+
+        (stat,) = await InsightsService(queries).entrypoint_stats()
+        assert stat.completed == 1
+        assert sum(stat.sparkline) == 1
+        assert calls == 1
 
     async def test_stale_jobs_threshold(self, queries: InMemoryQueries) -> None:
         await queries.enqueue("ep", None)
