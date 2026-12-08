@@ -33,6 +33,43 @@
   The dashboard answers `409` with a message. Before, `Queries` raised the
   driver's unique violation, `InMemoryQueries` its own `UniqueViolation`, and
   the dashboard answered `500` and showed nothing.
+- A job heartbeat updates only a `picked` job of the worker that sends it.
+  Before, a worker that lost a job still renewed the heartbeat of that job.
+  The job then looked alive after the worker that took it over died (#1279).
+- `requeue_jobs` on `Queries` and `InMemoryQueries` clears
+  `cancel_requested`. Before, a requeued job kept an old cancel request, and
+  the next worker logged it `canceled` and did not run it (#1280).
+- `Queries.mark_job_as_cancelled` sends the NOTIFY after the cancel is written.
+  Before, a worker could get the NOTIFY before the cancel was written (#1280).
+- `log_statistics`, `throughput_summary` and `throughput_timeseries` on
+  `Queries` take the aggregation lock. They wait for a running aggregation
+  before they read (#1282).
+- `JobStatusLogBuffer` and `HeartbeatBuffer` run one flush at a time. Before,
+  a full buffer started a new flush while another flush ran (#1283).
+- `SchedulerManager` releases a schedule only when its `updated` value is the
+  one it fetched. Before, a scheduler could release a schedule that another
+  scheduler had taken over (#1281).
+- A schedule heartbeat no longer changes `updated` (#1281).
+- `SchedulerManager` retries a failed schedule poll. Three failed polls in a
+  row end the run (#1281).
+- `SchedulerManager` with no registered schedules sends no schedule queries
+  (#1281).
+
+### Changed
+
+Upgrade notes. Read these before you upgrade:
+
+- **Breaking for custom repositories:** `QueueManager` calls
+  `update_heartbeat(job_ids, *, queue_manager_id=...)`. A custom repository
+  must accept the `queue_manager_id` keyword (#1279).
+- **Breaking for custom repositories:** `SchedulerManager` calls
+  `set_schedule_queued(ids, *, expected_updated=...)`. A custom repository
+  must accept the `expected_updated` keyword (#1281).
+- **Breaking:** a sync schedule handler raises `TypeError` at registration.
+  Define it with `async def`. Wrap blocking code in `asyncio.to_thread()`
+  (#1281).
+- **Breaking:** `pgq failed --json` prints compact UTF-8 JSON, as the other
+  report commands do (#1275).
 
 ---
 
