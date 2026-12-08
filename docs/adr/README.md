@@ -33,6 +33,7 @@ Conventions:
 - [ADR-0028: Persistence internals can change in a minor release](ADR-0028-persistence-internals-may-change-in-a-minor-release.md)
 - [ADR-0029: A cancel request for a picked job is stored in its row](ADR-0029-a-cancel-request-is-stored-in-the-row.md)
 - [ADR-0030: Takeovers of a stale job are counted, and an entrypoint can limit them](ADR-0030-stale-takeovers-are-counted-and-limited.md) (rejected)
+- [ADR-0031: Write project prose in Simplified Technical English](ADR-0031-project-prose-uses-simplified-technical-english.md)
 
 ## Backlog
 
