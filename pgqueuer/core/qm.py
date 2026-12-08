@@ -505,6 +505,12 @@ class QueueManager:
         if max_concurrent_tasks is not None and max_concurrent_tasks < batch_size:
             raise RuntimeError("max_concurrent_tasks must be at least the batch size.")
 
+        health_check = (
+            tm.cancel_on_exit(asyncio.create_task(self._run_periodic_health_check()))
+            if listener_policy.use_listener
+            else nullcontext(None)
+        )
+
         async with (
             buffers.JobStatusLogBuffer(
                 max_size=batch_size,
@@ -526,11 +532,7 @@ class QueueManager:
             # Inside the listener stack so draining jobs can still receive cancel NOTIFYs.
             tm.TaskManager() as task_manager,
             # Listed last, so they stop first. A failing loop body must not leak tasks.
-            (
-                tm.cancel_on_exit(asyncio.create_task(self._run_periodic_health_check()))
-                if listener_policy.use_listener
-                else nullcontext(None)
-            ) as periodic_health_check_task,
+            health_check as periodic_health_check_task,
             (
                 tm.cancel_on_exit(
                     asyncio.create_task(
