@@ -239,3 +239,26 @@ def test_cli_listener_mode_conflict_fails() -> None:
     )
     assert result.exit_code != 0
     assert "not both" in result.output
+
+
+def test_cli_deprecated_flag_logs_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """--shutdown-on-listener-failure logs a deprecation warning on the CLI."""
+
+    async def fake_run(*args: object, **kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(supervisor, "run", fake_run)
+    runner = CliRunner()
+    with (
+        caplog.at_level(logging.WARNING, logger="pgqueuer"),
+        pytest.warns(DeprecationWarning, match="shutdown_on_listener_failure is deprecated"),
+    ):
+        result = runner.invoke(
+            cli.create_app(),
+            ["run", "pgqueuer.applications:PgQueuer", "--shutdown-on-listener-failure"],
+        )
+    assert result.exit_code == 0
+    assert any("--shutdown-on-listener-failure is deprecated" in r.message for r in caplog.records)

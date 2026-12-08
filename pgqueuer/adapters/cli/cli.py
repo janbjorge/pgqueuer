@@ -558,6 +558,12 @@ def run(
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
+    if shutdown_on_listener_failure is not None:
+        logconfig.logger.warning(
+            "--shutdown-on-listener-failure is deprecated; use --listener-mode %s instead.",
+            resolved_listener_mode.value,
+        )
+
     factory = factories.load_factory(factory_fn)
     if factory_args:
         factory = functools.partial(factory, factory_args)
