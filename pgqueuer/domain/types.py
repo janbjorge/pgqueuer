@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import uuid
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Literal, NewType
 
 
 class QueueExecutionMode(Enum):
     continuous = "continuous"  # Normal queue processing with a continuous worker loop
     drain = "drain"  # Process all jobs until empty, then shut down
+
+
+class ListenerMode(StrEnum):
+    optional = "optional"  # LISTEN + health check; log and keep polling on failure
+    required = "required"  # LISTEN + health check; shut down on failure
+    disabled = "disabled"  # No LISTEN or health check; polling only
 
 
 Channel = NewType("Channel", str)

@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Protocol, TypeAlias, runtime_checkable
 
 from pgqueuer.adapters.cli import factories
-from pgqueuer.core import applications, buffers, logconfig, qm, sm, tm
+from pgqueuer.core import applications, buffers, listeners, logconfig, qm, sm, tm
 from pgqueuer.domain import types
 
 Manager: TypeAlias = qm.QueueManager | sm.SchedulerManager | applications.PgQueuer
@@ -104,8 +104,9 @@ async def runit(
     shutdown: asyncio.Event,
     mode: types.QueueExecutionMode,
     max_concurrent_tasks: int | None,
-    shutdown_on_listener_failure: bool,
+    shutdown_on_listener_failure: bool | None = None,
     heartbeat_timeout: timedelta = timedelta(seconds=30),
+    listener_mode: types.ListenerMode | None = None,
 ) -> None:
     """Supervise a manager lifecycle; optionally restart after *restart_delay* on failure.
 
@@ -118,6 +119,10 @@ async def runit(
     """
     if restart_delay < timedelta(0):
         raise ValueError(f"'restart_delay' must be >= 0. Got {restart_delay!r}")
+
+    resolved_listener_mode = listeners.resolve_listener_mode(
+        listener_mode, shutdown_on_listener_failure
+    )
 
     unwritten = UnwrittenJobLogs()
     while not shutdown.is_set():
@@ -134,8 +139,8 @@ async def runit(
                         batch_size,
                         mode,
                         max_concurrent_tasks,
-                        shutdown_on_listener_failure,
-                        heartbeat_timeout,
+                        heartbeat_timeout=heartbeat_timeout,
+                        listener_mode=resolved_listener_mode,
                     )
         except Exception as exc:
             if not restart_on_failure:
@@ -163,7 +168,8 @@ async def run(
     heartbeat_timeout: timedelta = timedelta(seconds=30),
     mode: types.QueueExecutionMode = types.QueueExecutionMode.continuous,
     max_concurrent_tasks: int | None = None,
-    shutdown_on_listener_failure: bool = False,
+    shutdown_on_listener_failure: bool | None = None,
+    listener_mode: types.ListenerMode | None = None,
     restart_on_failure: bool = False,
     restart_delay: timedelta = timedelta(seconds=5),
     shutdown: asyncio.Event | None = None,
@@ -177,6 +183,9 @@ async def run(
 
         asyncio.run(pgqueuer.run("myapp:create_pgqueuer"))
     """
+    resolved_listener_mode = listeners.resolve_listener_mode(
+        listener_mode, shutdown_on_listener_failure
+    )
     owns_signals = shutdown is None
     shutdown = asyncio.Event() if shutdown is None else shutdown
     with setup_signal_handlers(shutdown) if owns_signals else nullcontext():
@@ -189,8 +198,8 @@ async def run(
             shutdown=shutdown,
             mode=mode,
             max_concurrent_tasks=max_concurrent_tasks,
-            shutdown_on_listener_failure=shutdown_on_listener_failure,
             heartbeat_timeout=heartbeat_timeout,
+            listener_mode=resolved_listener_mode,
         )
 
 
@@ -200,13 +209,17 @@ async def run_manager(
     batch_size: int,
     mode: types.QueueExecutionMode,
     max_concurrent_tasks: int | None,
-    shutdown_on_listener_failure: bool,
+    shutdown_on_listener_failure: bool | None = None,
     heartbeat_timeout: timedelta = timedelta(seconds=30),
+    listener_mode: types.ListenerMode | None = None,
 ) -> None:
     """Dispatch ``run()`` on the concrete manager type.
 
     Raises NotImplementedError if *manager* is not a recognised manager class.
     """
+    resolved_listener_mode = listeners.resolve_listener_mode(
+        listener_mode, shutdown_on_listener_failure
+    )
     logconfig.logger.debug("Running: %s", type(manager).__name__)
     if isinstance(manager, qm.QueueManager):
         await manager.run(
@@ -214,8 +227,8 @@ async def run_manager(
             batch_size=batch_size,
             mode=mode,
             max_concurrent_tasks=max_concurrent_tasks,
-            shutdown_on_listener_failure=shutdown_on_listener_failure,
             heartbeat_timeout=heartbeat_timeout,
+            listener_mode=resolved_listener_mode,
         )
     elif isinstance(manager, sm.SchedulerManager):
         await manager.run()
@@ -225,8 +238,8 @@ async def run_manager(
             batch_size=batch_size,
             mode=mode,
             max_concurrent_tasks=max_concurrent_tasks,
-            shutdown_on_listener_failure=shutdown_on_listener_failure,
             heartbeat_timeout=heartbeat_timeout,
+            listener_mode=resolved_listener_mode,
         )
     else:
         raise NotImplementedError(f"Unsupported instance type: {type(manager)}")

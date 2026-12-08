@@ -534,10 +534,15 @@ def run(
         "--max-concurrent-tasks",
         help="Most jobs this runner holds at once. Default max(100, 2 x batch size); 0: unlimited.",
     ),
-    shutdown_on_listener_failure: bool = typer.Option(
-        False,
+    listener_mode: types.ListenerMode | None = typer.Option(
+        None,
+        "--listener-mode",
+        help="LISTEN/NOTIFY mode: optional (default), required, or disabled.",
+    ),
+    shutdown_on_listener_failure: bool | None = typer.Option(
+        None,
         "--shutdown-on-listener-failure",
-        help="Shutdown the manager if the listener fails.",
+        help="Deprecated: use --listener-mode required.",
     ),
 ) -> None:
     """Run the job manager, pulling tasks from the queue and handling them with workers.
@@ -545,6 +550,19 @@ def run(
     Extra arguments after -- are forwarded to the factory function.
     """
     logconfig.setup_fancy_logger(log_level)
+
+    try:
+        resolved_listener_mode = listeners.resolve_listener_mode(
+            listener_mode, shutdown_on_listener_failure
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if shutdown_on_listener_failure is not None:
+        logconfig.logger.warning(
+            "--shutdown-on-listener-failure is deprecated; use --listener-mode %s instead.",
+            resolved_listener_mode.value,
+        )
 
     factory = factories.load_factory(factory_fn)
     if factory_args:
@@ -559,7 +577,7 @@ def run(
             restart_on_failure=restart_on_failure,
             mode=mode,
             max_concurrent_tasks=max_concurrent_tasks,
-            shutdown_on_listener_failure=shutdown_on_listener_failure,
+            listener_mode=resolved_listener_mode,
             heartbeat_timeout=timedelta(seconds=heartbeat_timeout),
         )
     )

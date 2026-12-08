@@ -11,6 +11,7 @@ from pgqueuer.domain.types import (
     CronExpression as CronExpression,
     HealthCheckId as HealthCheckId,
     JobId as JobId,
+    ListenerMode as ListenerMode,
     OnConflict as OnConflict,
     OnFailure as OnFailure,
     QueueEntrypoint as QueueEntrypoint,
