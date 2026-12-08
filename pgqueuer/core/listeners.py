@@ -8,7 +8,7 @@ import warnings
 from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import assert_never
+from typing import NamedTuple, assert_never
 
 from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
@@ -158,3 +158,45 @@ def channel_of(repository: RepositoryPort) -> types.Channel:
     if isinstance(repository, NotificationChannel):
         return repository.channel
     return types.Channel(repository.qbe.settings.channel)
+
+
+class ListenerPolicy(NamedTuple):
+    """Flags derived from a resolved ``ListenerMode``."""
+
+    use_listener: bool
+    fail_on_error: bool
+
+
+def listener_policy(mode: types.ListenerMode) -> ListenerPolicy:
+    """Return listener behavior flags for *mode*."""
+    if mode is types.ListenerMode.disabled:
+        return ListenerPolicy(use_listener=False, fail_on_error=False)
+    if mode is types.ListenerMode.optional:
+        return ListenerPolicy(use_listener=True, fail_on_error=False)
+    if mode is types.ListenerMode.required:
+        return ListenerPolicy(use_listener=True, fail_on_error=True)
+    assert_never(mode)
+
+
+def resolve_listener_mode(
+    listener_mode: types.ListenerMode | None,
+    shutdown_on_listener_failure: bool | None,
+) -> types.ListenerMode:
+    """Resolve listener mode, warning when deprecated shutdown_on_listener_failure is used."""
+    if listener_mode is not None and shutdown_on_listener_failure is not None:
+        raise ValueError("Pass listener_mode or shutdown_on_listener_failure, not both.")
+    if shutdown_on_listener_failure is not None:
+        replacement = (
+            types.ListenerMode.required
+            if shutdown_on_listener_failure
+            else types.ListenerMode.optional
+        )
+        warnings.warn(
+            "shutdown_on_listener_failure is deprecated; pass "
+            f"listener_mode=ListenerMode.{replacement.name} instead. "
+            "The next major release removes it.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        return replacement
+    return listener_mode if listener_mode is not None else types.ListenerMode.optional

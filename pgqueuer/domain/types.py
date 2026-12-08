@@ -10,6 +10,12 @@ class QueueExecutionMode(Enum):
     drain = "drain"  # Process all jobs until empty, then shut down
 
 
+class ListenerMode(Enum):
+    optional = "optional"  # LISTEN + health check; log and keep polling on failure
+    required = "required"  # LISTEN + health check; shut down on failure
+    disabled = "disabled"  # No LISTEN or health check; polling only
+
+
 Channel = NewType("Channel", str)
 OPERATIONS = Literal["insert", "update", "delete", "truncate"]
 EVENT_TYPES = Literal[

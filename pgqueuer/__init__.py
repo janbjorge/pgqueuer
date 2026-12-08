@@ -43,7 +43,10 @@ from pgqueuer.models import (
 from pgqueuer.qm import QueueManager as QueueManager
 from pgqueuer.queries import Queries as Queries, SyncQueries as SyncQueries
 from pgqueuer.sm import SchedulerManager as SchedulerManager
-from pgqueuer.types import QueueExecutionMode as QueueExecutionMode
+from pgqueuer.types import (
+    ListenerMode as ListenerMode,
+    QueueExecutionMode as QueueExecutionMode,
+)
 
 __version__: str
 

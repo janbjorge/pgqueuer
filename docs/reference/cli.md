@@ -553,7 +553,8 @@ Start a `QueueManager` to process jobs.
 | `--log-level` | str | INFO | Logging level (DEBUG, INFO, WARNING, ERROR) |
 | `--mode` | str | continuous | `continuous` or `drain` |
 | `--max-concurrent-tasks` | int | max(100, 2 × `--batch-size`) | Most jobs this runner holds at once (0 = unlimited). Must be at least `--batch-size` |
-| `--shutdown-on-listener-failure` | bool | False | Shut down if the LISTEN channel health check fails |
+| `--listener-mode` | str | optional | `optional`, `required`, or `disabled` (see below) |
+| `--shutdown-on-listener-failure` | bool | None | Deprecated alias for `--listener-mode required` |
 
 ```bash
 # Run with a limit of 20 concurrent tasks (at least --batch-size)
@@ -561,7 +562,18 @@ pgq run my_module:my_factory --max-concurrent-tasks 20
 
 # Drain mode: process all queued jobs then exit
 pgq run my_module:my_factory --mode drain
+
+# Polling-only mode (e.g. behind PgBouncer in transaction pooling mode)
+pgq run my_module:my_factory --listener-mode disabled --dequeue-timeout 2
 ```
+
+#### Listener modes
+
+| Mode | `LISTEN` / health check | On listener failure | Use when |
+|------|-------------------------|---------------------|----------|
+| `optional` *(default)* | On | Log error, fall back to polling | Default / local dev |
+| `required` | On | Shut down (`FailingListenerError`) | Direct Postgres with a supervisor |
+| `disabled` | Off | N/A (polling only) | PgBouncer transaction pooling (lower `--dequeue-timeout`; no live cancel NOTIFY) |
 
 #### Execution modes
 

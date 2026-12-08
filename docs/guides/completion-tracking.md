@@ -141,8 +141,8 @@ async def wait_for_first(
 
 Two settings keep the watcher reliable without leaning on the refresh poll.
 
-Run with `pgq run --shutdown-on-listener-failure` (or pass
-`shutdown_on_listener_failure=True` to `QueueManager.run()`) so the manager stops when the
+Run with `pgq run --listener-mode required` (or pass
+`listener_mode=ListenerMode.required` to `QueueManager.run()`) so the manager stops when the
 LISTEN channel goes unhealthy and a supervisor can restart it.
 
 Then, if the channel is stable, raise `refresh_interval` so notifications carry the traffic

@@ -125,12 +125,15 @@ between transactions. PgQueuer handles this in two ways:
 
 1. **Polling fallback**: `QueueManager` re-polls after `dequeue_timeout` even without a
    NOTIFY, so jobs are never permanently stuck.
-2. **Listener health check**: start with `--shutdown-on-listener-failure` so a supervisor
+2. **Listener health check**: start with `--listener-mode required` so a supervisor
    can restart a manager whose LISTEN channel has become unhealthy:
 
 ```bash
-pgq run myapp:main --shutdown-on-listener-failure
+pgq run myapp:main --listener-mode required
 ```
+
+3. **Polling-only mode (PgBouncer transaction pooling)**: if your pooler does not support
+   `LISTEN`, pass `--listener-mode disabled` and lower `--dequeue-timeout` (e.g. `2` seconds).
 
 !!! tip "Use a dedicated connection for LISTEN"
     Always use a direct `asyncpg` connection (not a pool) for the `QueueManager`. Reserve
@@ -176,5 +179,5 @@ Raising `jit_above_cost` has the same effect.
 - [ ] Choose a `durability` level appropriate for your crash recovery requirements
 - [ ] Use `AsyncpgPoolDriver` for producers; a single connection for `QueueManager`
 - [ ] Set `heartbeat_timeout` on `pgq.run()` to recover from worker crashes automatically
-- [ ] Add `--shutdown-on-listener-failure` when running behind a PgBouncer pool
+- [ ] Use `--listener-mode required` on direct connections, or `--listener-mode disabled` behind PgBouncer transaction pooling
 - [ ] Monitor `pgqueuer_log` table size and prune if needed

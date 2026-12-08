@@ -20,7 +20,7 @@ from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.core.sm import SchedulerManager
-from pgqueuer.domain.types import QueueExecutionMode
+from pgqueuer.domain.types import ListenerMode, QueueExecutionMode
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -362,7 +362,7 @@ async def test_run_manager_dispatches_to_queue_manager() -> None:
     assert called_with["batch_size"] == 7
     assert called_with["mode"] is QueueExecutionMode.drain
     assert called_with["max_concurrent_tasks"] == 100
-    assert called_with["shutdown_on_listener_failure"] is True
+    assert called_with["listener_mode"] is ListenerMode.required
 
 
 async def test_run_manager_dispatches_to_pgqueuer() -> None:
@@ -390,7 +390,7 @@ async def test_run_manager_dispatches_to_pgqueuer() -> None:
     assert called_with["batch_size"] == 5
     assert called_with["mode"] is QueueExecutionMode.drain
     assert called_with["max_concurrent_tasks"] == 50
-    assert called_with["shutdown_on_listener_failure"] is True
+    assert called_with["listener_mode"] is ListenerMode.required
 
 
 # ---------------------------------------------------------------------------

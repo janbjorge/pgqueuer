@@ -125,7 +125,7 @@ After=network.target postgresql.service
 [Service]
 User=app
 WorkingDirectory=/app
-ExecStart=pgq run myapp:main --shutdown-on-listener-failure
+ExecStart=pgq run myapp:main --listener-mode required
 Restart=always
 RestartSec=5
 Environment=PGHOST=localhost
@@ -146,7 +146,7 @@ systemctl enable --now pgqueuer-worker
 services:
   worker:
     image: myapp:latest
-    command: pgq run myapp:main --shutdown-on-listener-failure
+    command: pgq run myapp:main --listener-mode required
     restart: always
     environment:
       PGHOST: db
@@ -159,13 +159,13 @@ services:
 
 **Fly.io:**
 
-Fly machines restart automatically on exit. Add `--shutdown-on-listener-failure` so a broken
+Fly machines restart automatically on exit. Add `--listener-mode required` so a broken
 LISTEN connection causes a clean restart rather than silent degradation:
 
 ```toml
 # fly.toml
 [processes]
-  worker = "pgq run myapp:main --shutdown-on-listener-failure"
+  worker = "pgq run myapp:main --listener-mode required"
 ```
 
 ## Connection loss
@@ -173,17 +173,23 @@ LISTEN connection causes a clean restart rather than silent degradation:
 PgQueuer does not reconnect a dropped connection itself. A worker recovers by exiting and
 starting again with a new connection:
 
-- `--shutdown-on-listener-failure` makes the worker exit when its connection stops working.
-  Every 10 s the worker sends a NOTIFY on its own channel and waits for it to come back
-  through LISTEN. If the NOTIFY can't be sent, or doesn't arrive within 10 s, the worker exits.
-  A dead connection is noticed within about 20 s.
+- `--listener-mode required` (deprecated alias: `--shutdown-on-listener-failure`) makes the
+  worker exit when its connection stops working. Every 10 s the worker sends a NOTIFY on its
+  own channel and waits for it to come back through LISTEN. If the NOTIFY can't be sent, or
+  doesn't arrive within 10 s, the worker exits. A dead connection is noticed within about 20 s.
 - `--restart-on-failure`, or a process supervisor, starts the worker again. With `pgq run`
   the factory runs again, so it opens a new connection.
 
-Without `--shutdown-on-listener-failure`, a failed health check only logs an error. A dead
+With `--listener-mode optional` (the default), a failed health check only logs an error. A dead
 connection ends the worker after three failed polls in a row. The first can be up to
 `--dequeue-timeout` (30 s) away. With an asyncpg pool, a dead LISTEN connection never ends the worker: it keeps running,
 but only picks up jobs by polling every `--dequeue-timeout`.
+
+When running behind PgBouncer in transaction pooling mode, `LISTEN` is not supported. Pass
+`--listener-mode disabled` (or `listener_mode=ListenerMode.disabled`) to skip `LISTEN` and the
+health check completely, and lower `--dequeue-timeout` (for example `1` to `5` seconds). In
+`disabled` mode, cancellation `NOTIFY`s do not reach running handlers; queued, retried, and
+stale-recovered jobs still cancel via the row.
 
 Jobs running when the connection drops still finish. If their status write fails, the
 ends stay on `QueueManager.unwritten_job_logs` until the next `run`. `pgq run
@@ -279,7 +285,7 @@ PGQUEUER_SCHEMA=pgq pgq run my_app:main
 - [ ] `pgq install` run once against the target database
 - [ ] `pgq autovac` applied after installation
 - [ ] Application role granted [minimal runtime privileges](../reference/database-permissions.md)
-- [ ] Workers started with `--shutdown-on-listener-failure`
+- [ ] Workers started with `--listener-mode required` (or `--listener-mode disabled` behind PgBouncer transaction pooling)
 - [ ] Supervisor configured to restart workers on exit
 - [ ] `pgq upgrade` included in the deploy pipeline before rolling out new workers
 - [ ] `terminationGracePeriodSeconds` (or equivalent) set to cover longest expected job runtime
