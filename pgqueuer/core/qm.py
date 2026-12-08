@@ -92,7 +92,6 @@ class QueueManager:
         self.channel = self.channel or listeners.channel_of(self.queries)
         self.listener = listeners.QueueListener(
             notifier=self.queries,
-            listener=listeners.DeferredRepositoryListener(self.queries),
             channel=self.channel,
             on_cancellation=self.cancel_jobs,
         )
@@ -456,6 +455,10 @@ class QueueManager:
         if max_concurrent_tasks is not None and max_concurrent_tasks < batch_size:
             raise RuntimeError("max_concurrent_tasks must be at least the batch size.")
 
+        notification_listener = (
+            listeners.listener_for(self.queries) if listener_policy.use_listener else None
+        )
+
         async with (
             buffers.JobStatusLogBuffer(
                 max_size=batch_size,
@@ -473,7 +476,7 @@ class QueueManager:
                 queue_manager_id=self.queue_manager_id,
             ) as hbuff,
             # Outside TaskManager so draining jobs can still receive cancel NOTIFYs.
-            self.listener.listen(enabled=listener_policy.use_listener),
+            self.listener.listen(notification_listener),
             tm.TaskManager() as task_manager,
             # Listed last, so they stop first. A failing loop body must not leak tasks.
             self.listener.health_monitor(

@@ -23,7 +23,6 @@ async def test_handle_table_changed_event() -> None:
     channel = Channel("channel_1")
     ql = QueueListener(
         notifier=queries,
-        listener=queries,
         channel=channel,
         on_cancellation=lambda _: None,
     )
@@ -35,7 +34,7 @@ async def test_handle_table_changed_event() -> None:
         operation="insert",
         table="jobs_table",
     )
-    async with ql.listen(enabled=True):
+    async with ql.listen(queries):
         await driver.notify(channel, event.model_dump_json())
 
         assert ql.events.qsize() == 1

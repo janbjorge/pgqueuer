@@ -25,7 +25,6 @@ async def test_health_check_callback_ignores_done_future() -> None:
     channel = Channel("ch")
     ql = QueueListener(
         notifier=queries,
-        listener=queries,
         channel=channel,
         on_cancellation=lambda _: None,
     )
@@ -43,7 +42,7 @@ async def test_health_check_callback_ignores_done_future() -> None:
     ql.pending_health_check[event.id] = fut
 
     # Must not raise InvalidStateError.
-    async with ql.listen(enabled=True):
+    async with ql.listen(queries):
         await driver.notify(channel, event.model_dump_json())
 
 

@@ -179,22 +179,6 @@ def resolve_listener_mode(
 
 
 @dataclass
-class DeferredRepositoryListener:
-    """Call ``listener_for(repository)`` in ``add_listener`` so warnings occur on listen."""
-
-    repository: RepositoryPort
-    resolved: NotificationListener | None = field(init=False, default=None)
-
-    async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
-        self.resolved = listener_for(self.repository)
-        await self.resolved.add_listener(channel, callback)
-
-    async def remove_listener(self, channel: str, callback: NotifyCallback) -> None:
-        if self.resolved is not None:
-            await self.resolved.remove_listener(channel, callback)
-
-
-@dataclass
 class HealthMonitor:
     """Track a periodic listener health-check task."""
 
@@ -225,7 +209,6 @@ class QueueListener:
     """Manage LISTEN/NOTIFY registration, event routing, poll waits, and health checks."""
 
     notifier: NotificationPort
-    listener: NotificationListener
     channel: types.Channel
     on_cancellation: Callable[[list[types.JobId]], None]
     health_check_interval: timedelta = timedelta(seconds=10)
@@ -238,11 +221,14 @@ class QueueListener:
     )
 
     @contextlib.asynccontextmanager
-    async def listen(self, *, enabled: bool = True) -> AsyncGenerator[None, None]:
-        """Register the NOTIFY listener when *enabled* is True and remove it on exit."""
+    async def listen(
+        self,
+        listener: NotificationListener | None,
+    ) -> AsyncGenerator[None, None]:
+        """Register the NOTIFY callback on *listener* and remove it on exit."""
         self.listening.clear()
         self.drain_events()
-        if not enabled:
+        if listener is None:
             yield
             return
 
@@ -261,11 +247,11 @@ class QueueListener:
 
         async with contextlib.AsyncExitStack() as stack:
             callback = await initialize_notice_event_listener(
-                self.listener,
+                listener,
                 self.channel,
                 router,
             )
-            stack.push_async_callback(self.listener.remove_listener, self.channel, callback)
+            stack.push_async_callback(listener.remove_listener, self.channel, callback)
             stack.callback(self.listening.clear)
             self.listening.set()
             yield

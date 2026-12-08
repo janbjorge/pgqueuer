@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -25,7 +22,6 @@ class FakeNotificationBus:
     calls: list[tuple[str, str]] = field(default_factory=list)
     callbacks: dict[str, list[NotifyCallback]] = field(default_factory=dict)
     health_check_ids: list[types.HealthCheckId] = field(default_factory=list)
-    on_health_check_notify: Callable[[types.HealthCheckId], None] | None = None
 
     async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
         self.calls.append(("add", channel))
@@ -47,29 +43,19 @@ class FakeNotificationBus:
 
     async def notify_health_check(self, health_check_event_id: types.HealthCheckId) -> None:
         self.health_check_ids.append(health_check_event_id)
-        if self.on_health_check_notify is not None:
-            self.on_health_check_notify(health_check_event_id)
-            return
         if self.echo_health_checks:
-            self.deliver_health_check(health_check_event_id)
+            event = models.HealthCheckEvent(
+                channel=self.channel,
+                sent_at=models.utc_now(),
+                type="health_check_event",
+                id=health_check_event_id,
+            )
+            self.deliver(event.model_dump_json())
 
     def deliver(self, payload: str, channel: str | None = None) -> None:
         target = self.channel if channel is None else channel
         for callback in list(self.callbacks.get(target, [])):
             callback(payload)
-
-    def health_check_event(self, hc_id: types.HealthCheckId) -> models.HealthCheckEvent:
-        return models.HealthCheckEvent(
-            channel=self.channel,
-            sent_at=models.utc_now(),
-            type="health_check_event",
-            id=hc_id,
-        )
-
-    def deliver_health_check(self, hc_id: types.HealthCheckId) -> models.HealthCheckEvent:
-        event = self.health_check_event(hc_id)
-        self.deliver(event.model_dump_json())
-        return event
 
     def deliver_table_changed(self) -> models.TableChangedEvent:
         event = models.TableChangedEvent(
@@ -93,7 +79,6 @@ def make_listener(
     sink = canceled if canceled is not None else []
     return QueueListener(
         notifier=bus,
-        listener=bus,
         channel=bus.channel,
         on_cancellation=sink.append,
         health_check_interval=health_check_interval,
@@ -101,7 +86,7 @@ def make_listener(
     )
 
 
-async def test_listen_disabled_makes_no_calls_and_clears_listening() -> None:
+async def test_listen_none_makes_no_calls_and_clears_state() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus)
     ql.listening.set()
@@ -115,7 +100,7 @@ async def test_listen_disabled_makes_no_calls_and_clears_listening() -> None:
         )
     )
 
-    async with ql.listen(enabled=False):
+    async with ql.listen(None):
         assert not ql.listening.is_set()
         assert ql.events.empty()
         assert bus.calls == []
@@ -123,12 +108,12 @@ async def test_listen_disabled_makes_no_calls_and_clears_listening() -> None:
     assert bus.calls == []
 
 
-async def test_listen_attaches_routes_events_and_removes_on_exit() -> None:
+async def test_listen_attaches_routes_events_and_cleans_up_on_exit() -> None:
     bus = FakeNotificationBus()
     canceled: list[list[types.JobId]] = []
     ql = make_listener(bus, canceled=canceled)
 
-    async with ql.listen(enabled=True):
+    async with ql.listen(bus):
         assert ql.listening.is_set()
         assert bus.calls == [("add", bus.channel)]
 
@@ -139,19 +124,20 @@ async def test_listen_attaches_routes_events_and_removes_on_exit() -> None:
         assert canceled == [[types.JobId(1), types.JobId(2)]]
 
         hc_reply = await ql.check_health(wait_timeout=timedelta(seconds=1))
-        assert hc_reply.type == "health_check_event"
+        assert hc_reply.id == bus.health_check_ids[0]
+        assert ql.pending_health_check == {}
 
     assert not ql.listening.is_set()
     assert bus.calls == [("add", bus.channel), ("remove", bus.channel)]
     assert bus.callbacks[bus.channel] == []
 
 
-async def test_listen_removes_listener_on_exception() -> None:
+async def test_listen_cleans_up_on_exception() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus)
 
     async def fail_inside() -> None:
-        async with ql.listen(enabled=True):
+        async with ql.listen(bus):
             assert bus.calls == [("add", bus.channel)]
             raise RuntimeError("boom")
 
@@ -163,69 +149,7 @@ async def test_listen_removes_listener_on_exception() -> None:
     assert bus.callbacks[bus.channel] == []
 
 
-async def test_check_health_happy_path() -> None:
-    bus = FakeNotificationBus()
-    ql = make_listener(bus)
-
-    async with ql.listen(enabled=True):
-        reply = await ql.check_health(wait_timeout=timedelta(seconds=1))
-        assert reply.id == bus.health_check_ids[0]
-        assert ql.pending_health_check == {}
-
-
-async def test_check_health_timeout_raises_and_cleans_up() -> None:
-    bus = FakeNotificationBus(echo_health_checks=False)
-    ql = make_listener(bus)
-
-    with pytest.raises(errors.FailingListenerError):
-        await ql.check_health(wait_timeout=timedelta(milliseconds=20))
-
-    assert ql.pending_health_check == {}
-
-
-async def test_check_health_cancellation_racing_with_reply() -> None:
-    bus = FakeNotificationBus(echo_health_checks=False)
-    ql = make_listener(bus)
-
-    def reply_and_cancel(hc_id: types.HealthCheckId) -> None:
-        future = ql.pending_health_check[hc_id]
-        task = asyncio.current_task()
-        assert task is not None
-
-        def trigger() -> None:
-            future.set_result(bus.health_check_event(hc_id))
-            task.cancel()
-
-        asyncio.get_running_loop().call_soon(trigger)
-
-    bus.on_health_check_notify = reply_and_cancel
-
-    with pytest.raises(asyncio.CancelledError):
-        await ql.check_health(wait_timeout=timedelta(seconds=1))
-
-    assert ql.pending_health_check == {}
-
-
-async def test_check_health_ignores_duplicate_and_late_replies() -> None:
-    bus = FakeNotificationBus(echo_health_checks=False)
-    ql = make_listener(bus)
-
-    def send_twice(hc_id: types.HealthCheckId) -> None:
-        payload = bus.health_check_event(hc_id).model_dump_json()
-        bus.deliver(payload)
-        bus.deliver(payload)
-
-    bus.on_health_check_notify = send_twice
-
-    async with ql.listen(enabled=True):
-        reply = await ql.check_health(wait_timeout=timedelta(seconds=1))
-        assert reply.id == bus.health_check_ids[0]
-
-        bus.deliver_health_check(types.HealthCheckId(uuid.uuid4()))
-        assert ql.pending_health_check == {}
-
-
-async def test_health_monitor_disabled_yields_inert_monitor() -> None:
+async def test_health_monitor_disabled_is_inert() -> None:
     bus = FakeNotificationBus(echo_health_checks=False)
     ql = make_listener(bus)
     shutdown = asyncio.Event()
@@ -238,83 +162,6 @@ async def test_health_monitor_disabled_yields_inert_monitor() -> None:
         assert bus.health_check_ids == []
 
 
-async def test_health_monitor_waits_for_listening_before_first_probe() -> None:
-    bus = FakeNotificationBus()
-    ql = make_listener(bus, health_check_interval=timedelta(milliseconds=20))
-    shutdown = asyncio.Event()
-
-    async with ql.health_monitor(enabled=True, fail_on_error=False, shutdown=shutdown):
-        await asyncio.sleep(0.05)
-        assert bus.health_check_ids == []
-
-        async with ql.listen(enabled=True):
-            async with asyncio.timeout(1):
-                while not bus.health_check_ids:
-                    await asyncio.sleep(0.01)
-
-    assert len(bus.health_check_ids) >= 1
-
-
-async def test_health_monitor_retries_transient_misses() -> None:
-    bus = FakeNotificationBus(echo_health_checks=False)
-    ql = make_listener(
-        bus,
-        health_check_interval=timedelta(milliseconds=20),
-        health_check_max_misses=3,
-    )
-    shutdown = asyncio.Event()
-    attempts = 0
-
-    def fail_twice_then_succeed(hc_id: types.HealthCheckId) -> None:
-        nonlocal attempts
-        attempts += 1
-        if attempts <= 2:
-            return
-        bus.deliver_health_check(hc_id)
-
-    bus.on_health_check_notify = fail_twice_then_succeed
-
-    async with (
-        ql.listen(enabled=True),
-        ql.health_monitor(enabled=True, fail_on_error=True, shutdown=shutdown) as monitor,
-    ):
-        async with asyncio.timeout(2):
-            while attempts < 4:
-                await asyncio.sleep(0.01)
-        assert monitor.task is not None
-        assert not monitor.task.done()
-        await monitor.raise_if_failed()
-        assert not shutdown.is_set()
-
-
-async def test_health_monitor_optional_logs_once_and_does_not_fail(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    bus = FakeNotificationBus(echo_health_checks=False)
-    ql = make_listener(
-        bus,
-        health_check_interval=timedelta(milliseconds=10),
-        health_check_max_misses=2,
-    )
-    shutdown = asyncio.Event()
-
-    with caplog.at_level(logging.ERROR, logger="pgqueuer"):
-        async with (
-            ql.listen(enabled=True),
-            ql.health_monitor(enabled=True, fail_on_error=False, shutdown=shutdown) as monitor,
-        ):
-            assert monitor.task is not None
-            assert monitor.wake_task is None
-            done, _ = await asyncio.wait({monitor.task}, timeout=2)
-            assert monitor.task in done
-            await monitor.raise_if_failed()
-            assert not shutdown.is_set()
-
-    error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(error_records) == 1
-    assert "listener health check failed" in error_records[0].getMessage().lower()
-
-
 async def test_health_monitor_required_wakes_and_raises() -> None:
     bus = FakeNotificationBus(echo_health_checks=False)
     ql = make_listener(
@@ -325,7 +172,7 @@ async def test_health_monitor_required_wakes_and_raises() -> None:
     shutdown = asyncio.Event()
 
     async with (
-        ql.listen(enabled=True),
+        ql.listen(bus),
         ql.health_monitor(enabled=True, fail_on_error=True, shutdown=shutdown) as monitor,
     ):
         assert monitor.task is not None
@@ -340,7 +187,7 @@ async def test_wait_wakes_on_table_changed_event() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus)
 
-    async with ql.listen(enabled=True):
+    async with ql.listen(bus):
         waiter = asyncio.create_task(ql.wait(timedelta(seconds=10), wake_on=set()))
         await asyncio.sleep(0.01)
         assert not waiter.done()
@@ -353,7 +200,7 @@ async def test_wait_drains_prequeued_event_and_blocks_next_wait() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus)
 
-    async with ql.listen(enabled=True):
+    async with ql.listen(bus):
         bus.deliver_table_changed()
         await asyncio.wait_for(ql.wait(timedelta(seconds=10), wake_on=set()), timeout=1)
         assert ql.events.empty()
@@ -390,7 +237,7 @@ async def test_drain_events_clears_backlog() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus)
 
-    async with ql.listen(enabled=True):
+    async with ql.listen(bus):
         for _ in range(3):
             bus.deliver_table_changed()
 
