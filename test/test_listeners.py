@@ -1,48 +1,44 @@
 import asyncio
 import uuid
-from collections.abc import MutableMapping
 from datetime import UTC, datetime, timedelta
 
 from pgqueuer import db
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.listeners import (
-    PGNoticeEventListener,
-    default_event_router,
+    QueueListener,
     initialize_notice_event_listener,
 )
 from pgqueuer.domain.settings import DBSettings
-from pgqueuer.domain.types import Channel, HealthCheckId, QueueEntrypoint, QueueManagerId
+from pgqueuer.domain.types import Channel, QueueEntrypoint, QueueManagerId
 from pgqueuer.models import (
     AnyEvent,
-    Context,
-    HealthCheckEvent,
-    JobId,
     TableChangedEvent,
 )
 from pgqueuer.queries import EntrypointExecutionParameter, Queries
 
 
 async def test_handle_table_changed_event() -> None:
-    notice_event_queue = PGNoticeEventListener()
-    canceled: MutableMapping[JobId, Context] = {}
-    pending_health_check: MutableMapping[HealthCheckId, asyncio.Future[HealthCheckEvent]] = {}
-
-    event = AnyEvent(
-        root=TableChangedEvent(
-            channel=Channel("channel_1"),
-            sent_at=datetime.now(tz=UTC),
-            type="table_changed_event",
-            operation="insert",
-            table="jobs_table",
-        )
+    driver = InMemoryDriver()
+    queries = InMemoryQueries(driver)
+    channel = Channel("channel_1")
+    ql = QueueListener(
+        notifier=queries,
+        channel=channel,
+        on_cancellation=lambda _: None,
     )
-    default_event_router(
-        notice_event_queue=notice_event_queue,
-        canceled=canceled,
-        pending_health_check=pending_health_check,
-    )(event)
 
-    assert notice_event_queue.qsize() == 1
-    assert isinstance(notice_event_queue.get_nowait(), TableChangedEvent)
+    event = TableChangedEvent(
+        channel=channel,
+        sent_at=datetime.now(tz=UTC),
+        type="table_changed_event",
+        operation="insert",
+        table="jobs_table",
+    )
+    async with ql.listen(queries):
+        await driver.notify(channel, event.model_dump_json())
+
+        assert ql.events.qsize() == 1
+        assert isinstance(ql.events.get_nowait(), TableChangedEvent)
 
 
 async def test_emit_stable_changed_update(apgdriver: db.Driver) -> None:

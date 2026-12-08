@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import uuid
 import warnings
-from collections.abc import Callable, MutableMapping
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NamedTuple, assert_never
 
-from pgqueuer.core import logconfig
-from pgqueuer.domain import models, types
+from pgqueuer.core import logconfig, tm
+from pgqueuer.domain import errors, models, types
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback
-from pgqueuer.ports.repository import NotificationChannel, NotificationListener
+from pgqueuer.ports.repository import (
+    NotificationChannel,
+    NotificationListener,
+    NotificationPort,
+)
 
 
 class PGNoticeEventListener(asyncio.Queue[models.TableChangedEvent]):
@@ -39,35 +44,6 @@ class EventRouter:
             self.on_health_check(event)
         else:
             assert_never(event)
-
-
-def default_event_router(
-    *,
-    notice_event_queue: PGNoticeEventListener,
-    canceled: MutableMapping[types.JobId, models.Context],
-    pending_health_check: MutableMapping[
-        types.HealthCheckId, asyncio.Future[models.HealthCheckEvent]
-    ],
-) -> EventRouter:
-    """Return an `EventRouter` wired with handlers for all known event types."""
-
-    def on_table_changed(evt: models.TableChangedEvent) -> None:
-        notice_event_queue.put_nowait(evt)
-
-    def on_cancellation(evt: models.CancellationEvent) -> None:
-        for jid in evt.ids:
-            if ctx := canceled.get(jid):
-                ctx.cancellation.cancel()
-
-    def on_health_check(evt: models.HealthCheckEvent) -> None:
-        if (fut := pending_health_check.get(evt.id)) and not fut.done():
-            fut.set_result(evt)
-
-    return EventRouter(
-        on_table_changed=on_table_changed,
-        on_cancellation=on_cancellation,
-        on_health_check=on_health_check,
-    )
 
 
 async def initialize_notice_event_listener(
@@ -200,3 +176,189 @@ def resolve_listener_mode(
         )
         return replacement
     return listener_mode if listener_mode is not None else types.ListenerMode.optional
+
+
+@dataclass
+class HealthMonitor:
+    """Track a periodic listener health-check task."""
+
+    task: asyncio.Task[None] | None
+    fail_on_error: bool
+    shutdown: asyncio.Event
+
+    @property
+    def wake_task(self) -> asyncio.Task[None] | None:
+        """Return the task that stops a poll wait on failure, or None."""
+        return self.task if self.fail_on_error and self.task is not None else None
+
+    async def raise_if_failed(self) -> None:
+        """Set shutdown and raise the health-check error when failure stops the worker."""
+        if (
+            self.fail_on_error
+            and self.task is not None
+            and self.task.done()
+            and not self.task.cancelled()
+            and self.task.exception() is not None
+        ):
+            self.shutdown.set()
+            await self.task
+
+
+@dataclass
+class QueueListener:
+    """Manage LISTEN/NOTIFY registration, event routing, poll waits, and health checks."""
+
+    notifier: NotificationPort
+    channel: types.Channel
+    on_cancellation: Callable[[list[types.JobId]], None]
+    health_check_interval: timedelta = timedelta(seconds=10)
+    health_check_max_misses: int = 3
+
+    listening: asyncio.Event = field(init=False, default_factory=asyncio.Event)
+    events: PGNoticeEventListener = field(init=False, default_factory=PGNoticeEventListener)
+    pending_health_check: dict[types.HealthCheckId, asyncio.Future[models.HealthCheckEvent]] = (
+        field(init=False, default_factory=dict)
+    )
+
+    @contextlib.asynccontextmanager
+    async def listen(
+        self,
+        listener: NotificationListener | None,
+    ) -> AsyncGenerator[None, None]:
+        """Register the NOTIFY callback on *listener* and remove it on exit."""
+        self.listening.clear()
+        self.drain_events()
+        if listener is None:
+            yield
+            return
+
+        def on_cancellation(evt: models.CancellationEvent) -> None:
+            self.on_cancellation(evt.ids)
+
+        def on_health_check(evt: models.HealthCheckEvent) -> None:
+            if (fut := self.pending_health_check.get(evt.id)) and not fut.done():
+                fut.set_result(evt)
+
+        router = EventRouter(
+            on_table_changed=self.events.put_nowait,
+            on_cancellation=on_cancellation,
+            on_health_check=on_health_check,
+        )
+
+        async with contextlib.AsyncExitStack() as stack:
+            callback = await initialize_notice_event_listener(
+                listener,
+                self.channel,
+                router,
+            )
+            stack.push_async_callback(listener.remove_listener, self.channel, callback)
+            stack.callback(self.listening.clear)
+            self.listening.set()
+            yield
+
+    @contextlib.asynccontextmanager
+    async def health_monitor(
+        self,
+        *,
+        enabled: bool,
+        fail_on_error: bool,
+        shutdown: asyncio.Event,
+    ) -> AsyncGenerator[HealthMonitor, None]:
+        """Run periodic health checks in this context when *enabled* is True."""
+        if not enabled:
+            yield HealthMonitor(task=None, fail_on_error=False, shutdown=shutdown)
+            return
+
+        async with tm.cancel_on_exit(
+            asyncio.create_task(self.run_periodic_health_check(shutdown))
+        ) as task:
+            yield HealthMonitor(
+                task=task,
+                fail_on_error=fail_on_error,
+                shutdown=shutdown,
+            )
+
+    async def check_health(
+        self,
+        wait_timeout: timedelta = timedelta(seconds=10),
+    ) -> models.HealthCheckEvent:
+        """Send a health-check NOTIFY and wait for its reply.
+
+        Raise ``FailingListenerError`` if no reply arrives before *wait_timeout*.
+        """
+        health_check_event_id = types.HealthCheckId(uuid.uuid4())
+        fut = asyncio.Future[models.HealthCheckEvent]()
+        self.pending_health_check[health_check_event_id] = fut
+        try:
+            await self.notifier.notify_health_check(health_check_event_id)
+            done, _ = await asyncio.wait({fut}, timeout=wait_timeout.total_seconds())
+            if not done:
+                raise errors.FailingListenerError
+            return fut.result()
+        finally:
+            self.pending_health_check.pop(health_check_event_id, None)
+            if not fut.done():
+                fut.cancel()
+
+    async def run_periodic_health_check(self, shutdown: asyncio.Event) -> None:
+        """Run health checks on each interval and raise after consecutive misses reach max."""
+        await self.listening.wait()
+        misses = 0
+        while not shutdown.is_set():
+            try:
+                await self.check_health(wait_timeout=self.health_check_interval)
+            except Exception:
+                misses += 1
+                if misses < self.health_check_max_misses:
+                    # One late or dropped NOTIFY is not a dead listener; the miss
+                    # already waited *interval*, so probe again right away.
+                    logconfig.logger.warning(
+                        "Listener health probe %d/%d failed; retrying.",
+                        misses,
+                        self.health_check_max_misses,
+                        exc_info=True,
+                    )
+                    continue
+                # Without required mode nothing reads this task's exception.
+                logconfig.logger.exception(
+                    "Listener health check failed: NOTIFY wake-ups and job cancellations "
+                    "no longer reach this worker. Unless listener_mode is required, "
+                    "it keeps running and only polls every dequeue timeout: restart it."
+                )
+                raise
+            misses = 0
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self.health_check_interval.total_seconds()):
+                    await shutdown.wait()
+
+    def drain_events(self) -> None:
+        """Remove all queued table-change events."""
+        while not self.events.empty():
+            self.events.get_nowait()
+
+    async def wait(
+        self,
+        wait_timeout: timedelta,
+        *,
+        wake_on: set[asyncio.Task[object]],
+    ) -> None:
+        """Wait for a table-change event, a *wake_on* task, or *wait_timeout*."""
+        if not self.listening.is_set():
+            if wake_on:
+                await asyncio.wait(
+                    wake_on,
+                    timeout=wait_timeout.total_seconds(),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            else:
+                await asyncio.sleep(wait_timeout.total_seconds())
+            return
+
+        if not self.events.empty():
+            self.drain_events()
+            return
+
+        async with tm.cancel_on_exit(
+            wait_for_notice_event(self.events, wait_timeout)
+        ) as event_task:
+            await asyncio.wait({*wake_on, event_task}, return_when=asyncio.FIRST_COMPLETED)

@@ -148,10 +148,12 @@ async def test_required_mode_shuts_down_on_listener_failure(
     """ListenerMode.required raises FailingListenerError when health probes fail."""
     qm = QueueManager(queries)
 
-    async def failing_health(timeout: timedelta = timedelta(seconds=10)) -> HealthCheckEvent:
+    async def failing_health(
+        wait_timeout: timedelta = timedelta(seconds=10),
+    ) -> HealthCheckEvent:
         raise FailingListenerError
 
-    monkeypatch.setattr(qm, "listener_healthy", failing_health)
+    monkeypatch.setattr(qm.listener, "check_health", failing_health)
 
     with pytest.raises(FailingListenerError):
         await asyncio.wait_for(

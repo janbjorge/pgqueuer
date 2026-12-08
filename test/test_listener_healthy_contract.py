@@ -94,10 +94,10 @@ async def test_failed_periodic_health_check_is_logged(
     """A failed periodic probe is logged once while the run goes on (#1025)."""
     qm = QueueManager(InMemoryQueries(InMemoryDriver()))
 
-    async def listener_healthy(timeout: timedelta) -> HealthCheckEvent:
+    async def check_health(wait_timeout: timedelta = timedelta(seconds=10)) -> HealthCheckEvent:
         raise FailingListenerError
 
-    monkeypatch.setattr(qm, "listener_healthy", listener_healthy)
+    monkeypatch.setattr(qm.listener, "check_health", check_health)
 
     run = asyncio.create_task(qm.run())
     try:
@@ -149,7 +149,7 @@ async def test_one_lost_probe_does_not_end_health_checks(monkeypatch: pytest.Mon
     qm = QueueManager(InMemoryQueries(InMemoryDriver()))
     probes = 0
 
-    async def listener_healthy(timeout: timedelta) -> HealthCheckEvent:
+    async def check_health(wait_timeout: timedelta = timedelta(seconds=10)) -> HealthCheckEvent:
         nonlocal probes
         probes += 1
         if probes == 1:
@@ -161,9 +161,10 @@ async def test_one_lost_probe_does_not_end_health_checks(monkeypatch: pytest.Mon
             id=HealthCheckId(uuid.uuid4()),
         )
 
-    monkeypatch.setattr(qm, "listener_healthy", listener_healthy)
+    monkeypatch.setattr(qm.listener, "check_health", check_health)
+    qm.listener.health_check_interval = timedelta(milliseconds=50)
     qm.listening.set()
-    checks = asyncio.create_task(qm._run_periodic_health_check(timedelta(milliseconds=50)))
+    checks = asyncio.create_task(qm.listener.run_periodic_health_check(qm.shutdown))
     await asyncio.sleep(0.3)
     qm.shutdown.set()
     await checks

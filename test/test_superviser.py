@@ -340,14 +340,17 @@ async def test_run_manager_forwards_heartbeat_timeout_pg_queuer(
 
 async def test_listener_failure_ends_run_before_dequeue_timeout(
     queue_manager: QueueManager,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed health check must not wait out a long dequeue_timeout."""
 
-    async def failing_listener_healthy(timeout: timedelta) -> HealthCheckEvent:
+    async def failing_check_health(
+        wait_timeout: timedelta = timedelta(seconds=10),
+    ) -> HealthCheckEvent:
         await asyncio.sleep(0.1)
         raise FailingListenerError
 
-    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+    monkeypatch.setattr(queue_manager.listener, "check_health", failing_check_health)
     with pytest.raises(FailingListenerError):
         await asyncio.wait_for(
             queue_manager.run(
@@ -364,10 +367,12 @@ async def test_listener_failure_without_shutdown_does_not_spin(
 ) -> None:
     """With shutdown_on_listener_failure off, a dead health check must not wake the loop."""
 
-    async def failing_listener_healthy(timeout: timedelta) -> HealthCheckEvent:
+    async def failing_check_health(
+        wait_timeout: timedelta = timedelta(seconds=10),
+    ) -> HealthCheckEvent:
         raise FailingListenerError
 
-    queue_manager.listener_healthy = failing_listener_healthy  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+    monkeypatch.setattr(queue_manager.listener, "check_health", failing_check_health)
 
     dequeue_calls = 0
     real_dequeue = queue_manager.queries.dequeue
