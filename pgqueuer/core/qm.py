@@ -630,9 +630,6 @@ class QueueManager:
         policy: listeners.ListenerPolicy,
     ) -> None:
         """Sleep until a wake-up signal, shutdown, or *wait_timeout*."""
-        # A failed health check ends the wait at once, not at the next
-        # dequeue_timeout. Only when it shuts us down: a finished task
-        # would otherwise wake every wait and spin the loop.
         wait_task: asyncio.Task[object] = (
             listeners.wait_for_notice_event(notice_event_listener, wait_timeout)
             if policy.use_listener
@@ -640,6 +637,9 @@ class QueueManager:
         )
         async with tm.cancel_on_exit(wait_task) as event_task:
             wake_on: set[asyncio.Task[object]] = {shutdown_task, event_task}
+            # A failed health check ends the wait at once, not at the next
+            # dequeue_timeout. Only when it shuts us down: a finished task
+            # would otherwise wake every wait and spin the loop.
             if (
                 policy.fail_on_error
                 and periodic_health_check_task is not None

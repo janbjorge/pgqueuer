@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from pgqueuer import ListenerMode, PgQueuer, QueueExecutionMode
 from pgqueuer.adapters.cli import cli, supervisor
-from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
+from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.core import listeners
 from pgqueuer.domain.errors import FailingListenerError
 from pgqueuer.domain.models import HealthCheckEvent, Job
@@ -50,12 +50,11 @@ def test_resolve_listener_mode_rejects_both(mode: ListenerMode, flag: bool) -> N
 
 
 async def test_disabled_mode_skips_listener_and_polls_jobs(
+    queries: InMemoryQueries,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """ListenerMode.disabled never calls LISTEN or health probes and still processes jobs."""
-    driver = InMemoryDriver()
-    queries = InMemoryQueries(driver=driver)
     qm = QueueManager(queries)
 
     def forbidden(*args: object, **kwargs: object) -> None:
@@ -96,10 +95,8 @@ async def test_disabled_mode_skips_listener_and_polls_jobs(
     assert not [r for r in caplog.records if "Listener health" in r.getMessage()]
 
 
-async def test_disabled_mode_exits_promptly_on_shutdown() -> None:
+async def test_disabled_mode_exits_promptly_on_shutdown(queries: InMemoryQueries) -> None:
     """Shutdown interrupts the poll sleep immediately even with a long dequeue_timeout."""
-    driver = InMemoryDriver()
-    queries = InMemoryQueries(driver=driver)
     qm = QueueManager(queries)
 
     @qm.entrypoint("work")
@@ -117,10 +114,10 @@ async def test_disabled_mode_exits_promptly_on_shutdown() -> None:
     await asyncio.wait_for(runner, timeout=1)
 
 
-async def test_disabled_mode_drain_exits_promptly_after_inflight_jobs() -> None:
+async def test_disabled_mode_drain_exits_promptly_after_inflight_jobs(
+    queries: InMemoryQueries,
+) -> None:
     """Drain mode in ListenerMode.disabled wakes when in-flight jobs finish."""
-    driver = InMemoryDriver()
-    queries = InMemoryQueries(driver=driver)
     qm = QueueManager(queries)
     release = asyncio.Event()
     started = asyncio.Event()
@@ -145,11 +142,10 @@ async def test_disabled_mode_drain_exits_promptly_after_inflight_jobs() -> None:
 
 
 async def test_required_mode_shuts_down_on_listener_failure(
+    queries: InMemoryQueries,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ListenerMode.required raises FailingListenerError when health probes fail."""
-    driver = InMemoryDriver()
-    queries = InMemoryQueries(driver=driver)
     qm = QueueManager(queries)
 
     async def failing_health(timeout: timedelta = timedelta(seconds=10)) -> HealthCheckEvent:
@@ -200,10 +196,11 @@ async def test_pgqueuer_forwards_disabled_listener_mode(
         await asyncio.wait_for(runner, timeout=2)
 
 
-async def test_supervisor_forwards_listener_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_supervisor_forwards_listener_mode(
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """supervisor.run forwards listener_mode to QueueManager.run."""
-    driver = InMemoryDriver()
-    queries = InMemoryQueries(driver=driver)
     qm = QueueManager(queries)
     called_with: dict[str, Any] = {}
 
