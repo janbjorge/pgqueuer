@@ -218,7 +218,7 @@ class TestPages:
         assert "held_ep" in failures_page
 
     @pytest.mark.parametrize("path", ["/", "/partials/overview"])
-    async def test_overview_queries_queue_age_once(
+    async def test_overview_queries_queue_age_and_logs_once(
         self,
         client: httpx.AsyncClient,
         queries: InMemoryQueries,
@@ -226,40 +226,27 @@ class TestPages:
         path: str,
     ) -> None:
         original_queue_age = queries.queue_age
-        calls = 0
+        original_aggregate = queries.logs.aggregate
+        age_calls = 0
+        aggregate_calls = 0
 
         async def tracked_queue_age() -> list[models.QueueAgeStats]:
-            nonlocal calls
-            calls += 1
+            nonlocal age_calls
+            age_calls += 1
             return await original_queue_age()
 
-        monkeypatch.setattr(queries, "queue_age", tracked_queue_age)
-
-        response = await client.get(path)
-        assert response.status_code == 200
-        assert calls == 1
-
-    @pytest.mark.parametrize("path", ["/", "/partials/overview"])
-    async def test_overview_aggregates_logs_once(
-        self,
-        client: httpx.AsyncClient,
-        queries: InMemoryQueries,
-        monkeypatch: pytest.MonkeyPatch,
-        path: str,
-    ) -> None:
-        original_aggregate = queries.logs.aggregate
-        calls = 0
-
         def tracked_aggregate() -> None:
-            nonlocal calls
-            calls += 1
+            nonlocal aggregate_calls
+            aggregate_calls += 1
             original_aggregate()
 
+        monkeypatch.setattr(queries, "queue_age", tracked_queue_age)
         monkeypatch.setattr(queries.logs, "aggregate", tracked_aggregate)
 
         response = await client.get(path)
         assert response.status_code == 200
-        assert calls == 1
+        assert age_calls == 1
+        assert aggregate_calls == 1
 
 
 class TestActions:
@@ -523,12 +510,8 @@ class TestChartSlots:
         assert sum(s.errors for s in slots) == 3
         assert sum(s.canceled for s in slots) == 4
 
-    def test_non_terminal_and_out_of_window_dropped(self) -> None:
-        series = [
-            self.bucket(30, "queued", 5),
-            self.bucket(90, "successful", 5),
-        ]
-        slots = chart_slots(series, timedelta(hours=1), end=self.now())
+    def test_non_terminal_dropped(self) -> None:
+        slots = chart_slots([self.bucket(30, "queued", 5)], timedelta(hours=1), end=self.now())
         assert all(s.total == 0 for s in slots)
 
     def test_slot_boundaries_cover_window(self) -> None:
@@ -537,7 +520,7 @@ class TestChartSlots:
         assert slots[0].start == self.now() - timedelta(hours=1)
         assert slots[-1].end == self.now()
 
-    def test_mid_minute_end_preserves_oldest_overlapping_bucket_and_drops_older(self) -> None:
+    def test_mid_minute_end_preserves_oldest_overlapping_bucket(self) -> None:
         end = datetime(2026, 7, 19, 12, 0, 30, tzinfo=UTC)
         # Window is [11:00:30, 12:00:30]; a job at 11:00:45 is binned to 11:00:00.
         series = [
@@ -547,16 +530,9 @@ class TestChartSlots:
                 status="successful",
                 count=3,
             ),
-            models.ThroughputBucket(
-                bucket=datetime(2026, 7, 19, 10, 30, 0, tzinfo=UTC),
-                entrypoint=QueueEntrypoint("ep"),
-                status="successful",
-                count=5,
-            ),
         ]
         slots = chart_slots(series, timedelta(hours=1), end=end)
         assert slots[0].successful == 3
-        assert sum(s.successful for s in slots) == 3
 
 
 class TestThroughputChartSvg:

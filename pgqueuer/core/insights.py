@@ -147,14 +147,7 @@ class InsightsService:
 
     async def overview(self, last: timedelta | None = None) -> models.OverviewSnapshot:
         """Headline dashboard numbers; the ``*_recent`` counts are within *last*."""
-        sizes = await self.repository.queue_size()
-        ages = await self.repository.queue_age()
-        workers = await self.repository.active_workers()
-        throughput = await self.repository.throughput_summary(clamp_window(last))
-        status_totals: dict[types.JOB_STATUS, int] = {}
-        for t in throughput:
-            status_totals[t.status] = status_totals.get(t.status, 0) + t.total_count
-        return build_overview_snapshot(sizes, ages, workers, status_totals)
+        return (await self.overview_detail(last)).snapshot
 
     async def overview_detail(self, last: timedelta | None = None) -> OverviewDetail:
         """Headline numbers, per-entrypoint ages, and throughput buckets from one pass."""

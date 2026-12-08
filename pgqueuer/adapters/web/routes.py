@@ -115,7 +115,6 @@ def chart_slots(
     window: timedelta,
     end: datetime,
     slots: int = 60,
-    bucket_width: timedelta = timedelta(minutes=1),
 ) -> list[ChartSlot]:
     """Fold terminal-status buckets into *slots* stacked columns ending at *end*."""
     series = {
@@ -131,7 +130,7 @@ def chart_slots(
     ]
     for t in timeseries:
         key = series.get(t.status)
-        if key is None or t.bucket + bucket_width <= start or t.bucket > end:
+        if key is None or t.bucket > end:
             continue
         offset = (t.bucket - start).total_seconds() / span
         counts[max(0, min(int(offset * slots), slots - 1))][key] += t.count
