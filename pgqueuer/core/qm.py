@@ -6,7 +6,7 @@ import functools
 import random
 import uuid
 from collections.abc import AsyncGenerator, Callable, MutableMapping
-from contextlib import AsyncExitStack, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from datetime import timedelta
 from typing import get_args
 
@@ -396,6 +396,19 @@ class QueueManager:
         if await self.queries.queued_work(list(self.entrypoint_registry.keys())) == 0:
             self.shutdown.set()
 
+    @asynccontextmanager
+    async def _health_check_task(
+        self, enabled: bool
+    ) -> AsyncGenerator[asyncio.Task[None] | None, None]:
+        """Run periodic listener health checks while entered when *enabled*."""
+        if not enabled:
+            yield None
+            return
+        async with tm.cancel_on_exit(
+            asyncio.create_task(self._run_periodic_health_check())
+        ) as task:
+            yield task
+
     async def _maybe_health_shutdown(
         self,
         periodic_health_check_task: asyncio.Task[None],
@@ -505,12 +518,6 @@ class QueueManager:
         if max_concurrent_tasks is not None and max_concurrent_tasks < batch_size:
             raise RuntimeError("max_concurrent_tasks must be at least the batch size.")
 
-        health_check = (
-            tm.cancel_on_exit(asyncio.create_task(self._run_periodic_health_check()))
-            if listener_policy.use_listener
-            else nullcontext(None)
-        )
-
         async with (
             buffers.JobStatusLogBuffer(
                 max_size=batch_size,
@@ -532,7 +539,7 @@ class QueueManager:
             # Inside the listener stack so draining jobs can still receive cancel NOTIFYs.
             tm.TaskManager() as task_manager,
             # Listed last, so they stop first. A failing loop body must not leak tasks.
-            health_check as periodic_health_check_task,
+            self._health_check_task(listener_policy.use_listener) as periodic_health_check_task,
             (
                 tm.cancel_on_exit(
                     asyncio.create_task(
