@@ -87,7 +87,6 @@ def make_listener(
     bus: FakeNotificationBus,
     *,
     canceled: list[list[types.JobId]] | None = None,
-    shutdown: asyncio.Event | None = None,
     health_check_interval: timedelta = timedelta(milliseconds=50),
     health_check_max_misses: int = 3,
 ) -> QueueListener:
@@ -97,7 +96,6 @@ def make_listener(
         listener=bus,
         channel=bus.channel,
         on_cancellation=sink.append,
-        shutdown=shutdown if shutdown is not None else asyncio.Event(),
         health_check_interval=health_check_interval,
         health_check_max_misses=health_check_max_misses,
     )
@@ -143,6 +141,7 @@ async def test_listen_attaches_routes_events_and_removes_on_exit() -> None:
         hc_reply = await ql.check_health(wait_timeout=timedelta(seconds=1))
         assert hc_reply.type == "health_check_event"
 
+    assert not ql.listening.is_set()
     assert bus.calls == [("add", bus.channel), ("remove", bus.channel)]
     assert bus.callbacks[bus.channel] == []
 
@@ -159,6 +158,7 @@ async def test_listen_removes_listener_on_exception() -> None:
     with pytest.raises(RuntimeError, match="boom"):
         await fail_inside()
 
+    assert not ql.listening.is_set()
     assert bus.calls == [("add", bus.channel), ("remove", bus.channel)]
     assert bus.callbacks[bus.channel] == []
 
@@ -228,20 +228,22 @@ async def test_check_health_ignores_duplicate_and_late_replies() -> None:
 async def test_health_monitor_disabled_yields_inert_monitor() -> None:
     bus = FakeNotificationBus(echo_health_checks=False)
     ql = make_listener(bus)
+    shutdown = asyncio.Event()
 
-    async with ql.health_monitor(enabled=False, fail_on_error=True) as monitor:
+    async with ql.health_monitor(enabled=False, fail_on_error=True, shutdown=shutdown) as monitor:
         assert monitor.task is None
         assert monitor.wake_task is None
         await monitor.raise_if_failed()
-        assert not ql.shutdown.is_set()
+        assert not shutdown.is_set()
         assert bus.health_check_ids == []
 
 
 async def test_health_monitor_waits_for_listening_before_first_probe() -> None:
     bus = FakeNotificationBus()
     ql = make_listener(bus, health_check_interval=timedelta(milliseconds=20))
+    shutdown = asyncio.Event()
 
-    async with ql.health_monitor(enabled=True, fail_on_error=False):
+    async with ql.health_monitor(enabled=True, fail_on_error=False, shutdown=shutdown):
         await asyncio.sleep(0.05)
         assert bus.health_check_ids == []
 
@@ -260,6 +262,7 @@ async def test_health_monitor_retries_transient_misses() -> None:
         health_check_interval=timedelta(milliseconds=20),
         health_check_max_misses=3,
     )
+    shutdown = asyncio.Event()
     attempts = 0
 
     def fail_twice_then_succeed(hc_id: types.HealthCheckId) -> None:
@@ -273,7 +276,7 @@ async def test_health_monitor_retries_transient_misses() -> None:
 
     async with (
         ql.listen(enabled=True),
-        ql.health_monitor(enabled=True, fail_on_error=True) as monitor,
+        ql.health_monitor(enabled=True, fail_on_error=True, shutdown=shutdown) as monitor,
     ):
         async with asyncio.timeout(2):
             while attempts < 4:
@@ -281,7 +284,7 @@ async def test_health_monitor_retries_transient_misses() -> None:
         assert monitor.task is not None
         assert not monitor.task.done()
         await monitor.raise_if_failed()
-        assert not ql.shutdown.is_set()
+        assert not shutdown.is_set()
 
 
 async def test_health_monitor_optional_logs_once_and_does_not_fail(
@@ -293,18 +296,19 @@ async def test_health_monitor_optional_logs_once_and_does_not_fail(
         health_check_interval=timedelta(milliseconds=10),
         health_check_max_misses=2,
     )
+    shutdown = asyncio.Event()
 
     with caplog.at_level(logging.ERROR, logger="pgqueuer"):
         async with (
             ql.listen(enabled=True),
-            ql.health_monitor(enabled=True, fail_on_error=False) as monitor,
+            ql.health_monitor(enabled=True, fail_on_error=False, shutdown=shutdown) as monitor,
         ):
             assert monitor.task is not None
             assert monitor.wake_task is None
             done, _ = await asyncio.wait({monitor.task}, timeout=2)
             assert monitor.task in done
             await monitor.raise_if_failed()
-            assert not ql.shutdown.is_set()
+            assert not shutdown.is_set()
 
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(error_records) == 1
@@ -318,17 +322,18 @@ async def test_health_monitor_required_wakes_and_raises() -> None:
         health_check_interval=timedelta(milliseconds=10),
         health_check_max_misses=2,
     )
+    shutdown = asyncio.Event()
 
     async with (
         ql.listen(enabled=True),
-        ql.health_monitor(enabled=True, fail_on_error=True) as monitor,
+        ql.health_monitor(enabled=True, fail_on_error=True, shutdown=shutdown) as monitor,
     ):
         assert monitor.task is not None
         assert monitor.wake_task is monitor.task
         await asyncio.wait({monitor.wake_task}, timeout=2)
         with pytest.raises(errors.FailingListenerError):
             await monitor.raise_if_failed()
-        assert ql.shutdown.is_set()
+        assert shutdown.is_set()
 
 
 async def test_wait_wakes_on_table_changed_event() -> None:
@@ -342,6 +347,22 @@ async def test_wait_wakes_on_table_changed_event() -> None:
 
         bus.deliver_table_changed()
         await asyncio.wait_for(waiter, timeout=1)
+
+
+async def test_wait_drains_prequeued_event_and_blocks_next_wait() -> None:
+    bus = FakeNotificationBus()
+    ql = make_listener(bus)
+
+    async with ql.listen(enabled=True):
+        bus.deliver_table_changed()
+        await asyncio.wait_for(ql.wait(timedelta(seconds=10), wake_on=set()), timeout=1)
+        assert ql.events.empty()
+
+        second_wait = asyncio.create_task(ql.wait(timedelta(seconds=10), wake_on=set()))
+        await asyncio.sleep(0.02)
+        assert not second_wait.done()
+        bus.deliver_table_changed()
+        await asyncio.wait_for(second_wait, timeout=1)
 
 
 async def test_wait_wakes_on_wake_on_task() -> None:

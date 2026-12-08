@@ -95,7 +95,6 @@ class QueueManager:
             listener=listeners.DeferredRepositoryListener(self.queries),
             channel=self.channel,
             on_cancellation=self.cancel_jobs,
-            shutdown=self.shutdown,
         )
 
     @property
@@ -438,7 +437,6 @@ class QueueManager:
 
         # Drop the previous run's ends before anything here can raise.
         self.unwritten_job_logs = []
-        self.listener.shutdown = self.shutdown
         self.listening.clear()
 
         # Zero or negative would make every running job stale at once, so other
@@ -483,6 +481,7 @@ class QueueManager:
                 fail_on_error=(
                     listener_policy.fail_on_error and mode is not types.QueueExecutionMode.drain
                 ),
+                shutdown=self.shutdown,
             ) as health,
             (
                 tm.cancel_on_exit(

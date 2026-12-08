@@ -164,7 +164,7 @@ async def test_one_lost_probe_does_not_end_health_checks(monkeypatch: pytest.Mon
     monkeypatch.setattr(qm.listener, "check_health", check_health)
     qm.listener.health_check_interval = timedelta(milliseconds=50)
     qm.listening.set()
-    checks = asyncio.create_task(qm.listener.run_periodic_health_check())
+    checks = asyncio.create_task(qm.listener.run_periodic_health_check(qm.shutdown))
     await asyncio.sleep(0.3)
     qm.shutdown.set()
     await checks

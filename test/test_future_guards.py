@@ -2,22 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import MutableMapping
 from datetime import UTC, datetime
 
 from pgqueuer import db
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.completion import CompletionWatcher
-from pgqueuer.core.listeners import (
-    PGNoticeEventListener,
-    default_event_router,
-)
+from pgqueuer.core.listeners import QueueListener
 from pgqueuer.domain.types import Channel, HealthCheckId
 from pgqueuer.models import (
-    AnyEvent,
-    Context,
     HealthCheckEvent,
     Job,
-    JobId,
 )
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
@@ -26,31 +20,31 @@ from pgqueuer.types import QueueExecutionMode
 
 async def test_health_check_callback_ignores_done_future() -> None:
     """Router callback must not crash when the future is already resolved."""
-    notice_event_queue = PGNoticeEventListener()
-    canceled: MutableMapping[JobId, Context] = {}
-    pending_health_check: MutableMapping[HealthCheckId, asyncio.Future[HealthCheckEvent]] = {}
-
-    event = AnyEvent(
-        root=HealthCheckEvent(
-            channel=Channel("ch"),
-            sent_at=datetime.now(UTC),
-            type="health_check_event",
-            id=HealthCheckId(uuid.uuid4()),
-        )
+    driver = InMemoryDriver()
+    queries = InMemoryQueries(driver)
+    channel = Channel("ch")
+    ql = QueueListener(
+        notifier=queries,
+        listener=queries,
+        channel=channel,
+        on_cancellation=lambda _: None,
     )
-    assert isinstance(event.root, HealthCheckEvent)
+
+    event = HealthCheckEvent(
+        channel=channel,
+        sent_at=datetime.now(tz=UTC),
+        type="health_check_event",
+        id=HealthCheckId(uuid.uuid4()),
+    )
 
     # Pre-resolve the future before the callback fires.
     fut: asyncio.Future[HealthCheckEvent] = asyncio.Future()
-    fut.set_result(event.root)
-    pending_health_check[event.root.id] = fut
+    fut.set_result(event)
+    ql.pending_health_check[event.id] = fut
 
     # Must not raise InvalidStateError.
-    default_event_router(
-        notice_event_queue=notice_event_queue,
-        canceled=canceled,
-        pending_health_check=pending_health_check,
-    )(event)
+    async with ql.listen(enabled=True):
+        await driver.notify(channel, event.model_dump_json())
 
 
 async def test_completion_waiter_ignores_cancelled_future(apgdriver: db.Driver) -> None:

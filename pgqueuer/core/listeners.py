@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import uuid
 import warnings
-from collections.abc import AsyncGenerator, Callable, MutableMapping
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NamedTuple, assert_never
@@ -44,35 +44,6 @@ class EventRouter:
             self.on_health_check(event)
         else:
             assert_never(event)
-
-
-def default_event_router(
-    *,
-    notice_event_queue: PGNoticeEventListener,
-    canceled: MutableMapping[types.JobId, models.Context],
-    pending_health_check: MutableMapping[
-        types.HealthCheckId, asyncio.Future[models.HealthCheckEvent]
-    ],
-) -> EventRouter:
-    """Return an `EventRouter` wired with handlers for all known event types."""
-
-    def on_table_changed(evt: models.TableChangedEvent) -> None:
-        notice_event_queue.put_nowait(evt)
-
-    def on_cancellation(evt: models.CancellationEvent) -> None:
-        for jid in evt.ids:
-            if ctx := canceled.get(jid):
-                ctx.cancellation.cancel()
-
-    def on_health_check(evt: models.HealthCheckEvent) -> None:
-        if (fut := pending_health_check.get(evt.id)) and not fut.done():
-            fut.set_result(evt)
-
-    return EventRouter(
-        on_table_changed=on_table_changed,
-        on_cancellation=on_cancellation,
-        on_health_check=on_health_check,
-    )
 
 
 async def initialize_notice_event_listener(
@@ -257,7 +228,6 @@ class QueueListener:
     listener: NotificationListener
     channel: types.Channel
     on_cancellation: Callable[[list[types.JobId]], None]
-    shutdown: asyncio.Event
     health_check_interval: timedelta = timedelta(seconds=10)
     health_check_max_misses: int = 3
 
@@ -296,6 +266,7 @@ class QueueListener:
                 router,
             )
             stack.push_async_callback(self.listener.remove_listener, self.channel, callback)
+            stack.callback(self.listening.clear)
             self.listening.set()
             yield
 
@@ -305,17 +276,20 @@ class QueueListener:
         *,
         enabled: bool,
         fail_on_error: bool,
+        shutdown: asyncio.Event,
     ) -> AsyncGenerator[HealthMonitor, None]:
         """Run periodic health checks in this context when *enabled* is True."""
         if not enabled:
-            yield HealthMonitor(task=None, fail_on_error=False, shutdown=self.shutdown)
+            yield HealthMonitor(task=None, fail_on_error=False, shutdown=shutdown)
             return
 
-        async with tm.cancel_on_exit(asyncio.create_task(self.run_periodic_health_check())) as task:
+        async with tm.cancel_on_exit(
+            asyncio.create_task(self.run_periodic_health_check(shutdown))
+        ) as task:
             yield HealthMonitor(
                 task=task,
                 fail_on_error=fail_on_error,
-                shutdown=self.shutdown,
+                shutdown=shutdown,
             )
 
     async def check_health(
@@ -340,11 +314,11 @@ class QueueListener:
             if not fut.done():
                 fut.cancel()
 
-    async def run_periodic_health_check(self) -> None:
+    async def run_periodic_health_check(self, shutdown: asyncio.Event) -> None:
         """Run health checks on each interval and raise after consecutive misses reach max."""
         await self.listening.wait()
         misses = 0
-        while not self.shutdown.is_set():
+        while not shutdown.is_set():
             try:
                 await self.check_health(wait_timeout=self.health_check_interval)
             except Exception:
@@ -369,7 +343,7 @@ class QueueListener:
             misses = 0
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(self.health_check_interval.total_seconds()):
-                    await self.shutdown.wait()
+                    await shutdown.wait()
 
     def drain_events(self) -> None:
         """Remove all queued table-change events."""
@@ -395,6 +369,7 @@ class QueueListener:
             return
 
         if not self.events.empty():
+            self.drain_events()
             return
 
         async with tm.cancel_on_exit(
