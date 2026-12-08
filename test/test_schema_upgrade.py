@@ -49,10 +49,12 @@ async def test_upgrade_waits_while_another_session_holds_the_lock(
     ):
         await holder.execute("SELECT pg_advisory_lock($1)", key)
         upgrade = asyncio.create_task(Queries(apgdriver).upgrade())
-        await asyncio.sleep(0.5)
-        assert not upgrade.done()
-        await holder.execute("SELECT pg_advisory_unlock($1)", key)
-    await upgrade
+        try:
+            await asyncio.sleep(0.5)
+            assert not upgrade.done()
+        finally:
+            await holder.execute("SELECT pg_advisory_unlock($1)", key)
+            await upgrade
 
 
 async def test_the_lock_is_released_when_planning_refuses(apgdriver: AsyncpgDriver) -> None:

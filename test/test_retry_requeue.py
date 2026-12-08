@@ -729,3 +729,4 @@ async def test_retry_with_delay_defers_dequeue_postgres(apgdriver: AsyncpgDriver
     await q.retry_job(job, timedelta(hours=1), None)
 
     assert await q.dequeue(10, ep_params, qm_id, None, timedelta(seconds=30)) == []
+    assert [(s.status, s.count) for s in await q.queue_size()] == [("queued", 1)]
