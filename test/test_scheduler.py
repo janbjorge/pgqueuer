@@ -162,6 +162,37 @@ async def test_scheduler_releases_schedule_and_leaves_driver(mocker: Mock, fails
     assert events == ["release"]
 
 
+async def test_dispatch_cancel_does_not_wait_for_hung_release(
+    queries: InMemoryQueries, mocker: MockerFixture
+) -> None:
+    hung = asyncio.Event()
+
+    async def hang(*_: object, **__: object) -> None:
+        await hung.wait()
+
+    mocker.patch.object(queries, "set_schedule_queued", hang)
+    mocker.patch("pgqueuer.core.sm.RELEASE_TIMEOUT", timedelta(seconds=0.1))
+    now = datetime.now(UTC)
+    schedule = Schedule(
+        id=ScheduleId(1),
+        expression=CronExpression("* * * * *"),
+        heartbeat=now,
+        created=now,
+        updated=now,
+        next_run=now,
+        status="picked",
+        entrypoint=CronEntrypoint("hung"),
+    )
+    executor = Mock(execute=hang)
+
+    task = asyncio.create_task(SchedulerManager(queries).dispatch(executor, schedule))
+    await asyncio.sleep(0)
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=1)
+    hung.set()
+    assert task in done
+
+
 @pytest.mark.parametrize("trigger", ("error", "cancel"))
 async def test_scheduler_run_exits_when_body_stops(
     scheduler: SchedulerManager,

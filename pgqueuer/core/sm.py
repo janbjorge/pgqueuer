@@ -15,6 +15,9 @@ from pgqueuer.domain.types import ScheduleId
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.repository import SchemaVerifier
 
+# A release that does not finish in time is skipped: the stale-heartbeat reclaim frees the row.
+RELEASE_TIMEOUT = timedelta(seconds=10)
+
 
 @dataclasses.dataclass
 class SchedulerManager:
@@ -201,7 +204,10 @@ class SchedulerManager:
             )
         finally:
             self.active_heartbeat_ids.discard(schedule.id)
-            with anyio.CancelScope(shield=True):
+            with (
+                anyio.CancelScope(shield=True),
+                anyio.move_on_after(RELEASE_TIMEOUT.total_seconds()),
+            ):
                 await self.queries.set_schedule_queued(
                     {schedule.id},
                     expected_updated={schedule.id: schedule.updated},
