@@ -18,6 +18,9 @@ Feature requests are welcome. But take a moment to find out whether your idea fi
 
 ### Pull Requests
 
+Keep PR bodies short. State what changed, why, and how it was tested.
+Complete the template without repeating the diff or adding a work diary.
+
 Please follow these steps to have your contribution considered by the maintainers:
 
 1. Follow all instructions in the template.
@@ -38,6 +41,10 @@ Issues and pull requests written mainly by an AI agent or coding assistant are w
 Maintainers may close agentic issues or pull requests that are missing the label.
 
 ## Style Guides
+
+Use ASD-STE100 (Simplified Technical English) for project prose. See
+[ADR-0031](docs/adr/ADR-0031-project-prose-uses-simplified-technical-english.md)
+for the scope and rationale.
 
 ### Git Commit Messages
 
