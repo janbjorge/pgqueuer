@@ -26,8 +26,11 @@ Under `pgqueuer/`:
 
 ## Working standards
 
-- Write prose in ASD-STE100 (Simplified Technical English), as defined in
-  [ADR-0031](docs/adr/ADR-0031-project-prose-uses-simplified-technical-english.md).
+Write prose in ASD-STE100 (Simplified Technical English), as defined in
+[ADR-0031](docs/adr/ADR-0031-project-prose-uses-simplified-technical-english.md).
+Prefer short paragraphs over bullet-only explanations. Use lists when they make the text
+easier to read.
+
 - Read the affected code and tests first. Reuse existing patterns; keep changes within scope.
   Avoid speculative abstractions, unrelated cleanup, and dependencies without a concrete need.
 - Prefer clear names and straightforward control flow. Optimize only against measured needs.
