@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, overload, runtime_checkable
@@ -139,12 +140,7 @@ class QueueRepositoryPort(Protocol):
 
     async def mark_job_as_cancelled(self, ids: list[types.JobId]) -> None: ...
 
-    async def update_heartbeat(
-        self,
-        job_ids: list[types.JobId],
-        *,
-        queue_manager_id: QueueManagerId | None = None,
-    ) -> None: ...
+    async def update_heartbeat(self, job_ids: list[types.JobId]) -> None: ...
 
     async def queued_work(self, entrypoints: list[QueueEntrypoint]) -> int: ...
 
@@ -277,12 +273,7 @@ class ScheduleRepositoryPort(Protocol):
         entrypoints: dict[models.CronExpressionEntrypoint, timedelta],
     ) -> list[models.Schedule]: ...
 
-    async def set_schedule_queued(
-        self,
-        ids: set[types.ScheduleId],
-        *,
-        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
-    ) -> None: ...
+    async def set_schedule_queued(self, ids: set[types.ScheduleId]) -> None: ...
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None: ...
 
@@ -364,3 +355,56 @@ class SchemaVerifier(Protocol):
     async def verify_schema(self) -> None:
         """Raise RuntimeError naming every missing object a worker cannot run without."""
         ...
+
+
+@runtime_checkable
+class FencedHeartbeatRepository(Protocol):
+    """Repository that fences job heartbeats to the worker that holds the job.
+
+    Separate from ``QueueRepositoryPort`` so existing custom repositories still
+    satisfy it. The next major release moves ``queue_manager_id`` into
+    ``QueueRepositoryPort.update_heartbeat``.
+    """
+
+    async def update_heartbeat(
+        self,
+        job_ids: list[types.JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None: ...
+
+
+@runtime_checkable
+class FencedScheduleRepository(Protocol):
+    """Repository that fences schedule release on the fetched ``updated`` value.
+
+    Separate from ``ScheduleRepositoryPort`` so existing custom repositories still
+    satisfy it. The next major release moves ``expected_updated`` into
+    ``ScheduleRepositoryPort.set_schedule_queued``.
+    """
+
+    async def set_schedule_queued(
+        self,
+        ids: set[types.ScheduleId],
+        *,
+        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
+    ) -> None: ...
+
+
+def accepts_keyword(func: object, name: str) -> bool:
+    """Return True when *func* accepts keyword argument *name*."""
+    if not callable(func):
+        return False
+    try:
+        signature = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    parameter = signature.parameters.get(name)
+    if parameter is not None and parameter.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    ):
+        return True
+    return any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values()
+    )
