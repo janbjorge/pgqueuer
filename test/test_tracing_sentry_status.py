@@ -35,16 +35,16 @@ def _make_job(headers: dict[str, Any] | None) -> Job:
 
 class _RecordingTransport(Transport):
     def __init__(self) -> None:
-        self.transactions: list[dict[str, Any]] = []
+        self.spans: list[dict[str, Any]] = []
 
     def capture_envelope(self, envelope: Any) -> None:
         for item in envelope.items:
-            if item.type == "transaction":
-                self.transactions.append(item.payload.json)
+            if item.type == "span":
+                self.spans.extend(item.payload.json["items"])
 
 
 @pytest.fixture
-def transactions() -> Iterator[list[dict[str, Any]]]:
+def spans() -> Iterator[list[dict[str, Any]]]:
     transport = _RecordingTransport()
     previous = sentry_sdk.get_global_scope().client
     sentry_sdk.init(
@@ -53,29 +53,30 @@ def transactions() -> Iterator[list[dict[str, Any]]]:
         transport=transport,
     )
     try:
-        yield transport.transactions
+        yield transport.spans
     finally:
         sentry_sdk.get_global_scope().set_client(previous)
 
 
-def _status(transactions: list[dict[str, Any]]) -> str:
-    consumer = [t for t in transactions if t.get("transaction") == "queue_consumer_transaction"]
-    assert len(consumer) == 1, [t.get("transaction") for t in transactions]
-    status = consumer[0]["contexts"]["trace"]["status"]
+def _status(spans: list[dict[str, Any]]) -> str:
+    sentry_sdk.flush()
+    consumer = [s for s in spans if s.get("name") == "queue_consumer_transaction"]
+    assert len(consumer) == 1, [s.get("name") for s in spans]
+    status = consumer[0]["status"]
     assert isinstance(status, str)
     return status
 
 
-async def test_status_ok_on_success(transactions: list[dict[str, Any]]) -> None:
+async def test_status_ok_on_success(spans: list[dict[str, Any]]) -> None:
     tracing = SentryTracing()
     (headers,) = list(tracing.trace_publish(["say_hello"]))
     async with tracing.trace_process(_make_job(headers)):
         pass
-    assert _status(transactions) == "ok"
+    assert _status(spans) == "ok"
 
 
-async def test_status_internal_error_and_exception_propagates(
-    transactions: list[dict[str, Any]],
+async def test_status_error_and_exception_propagates(
+    spans: list[dict[str, Any]],
 ) -> None:
     tracing = SentryTracing()
     (headers,) = list(tracing.trace_publish(["say_hello"]))
@@ -84,4 +85,4 @@ async def test_status_internal_error_and_exception_propagates(
         async with tracing.trace_process(_make_job(headers)):
             raise ValueError("boom")
 
-    assert _status(transactions) == "internal_error"
+    assert _status(spans) == "error"

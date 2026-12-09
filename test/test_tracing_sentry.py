@@ -35,16 +35,16 @@ def _make_job(headers: dict[str, Any] | None, *, entrypoint: str = "say_hello") 
 
 class _RecordingTransport(Transport):
     def __init__(self) -> None:
-        self.transactions: list[dict[str, Any]] = []
+        self.spans: list[dict[str, Any]] = []
 
     def capture_envelope(self, envelope: Any) -> None:
         for item in envelope.items:
-            if item.type == "transaction":
-                self.transactions.append(item.payload.json)
+            if item.type == "span":
+                self.spans.extend(item.payload.json["items"])
 
 
 @pytest.fixture
-def transactions() -> Iterator[list[dict[str, Any]]]:
+def spans() -> Iterator[list[dict[str, Any]]]:
     transport = _RecordingTransport()
     previous = sentry_sdk.get_global_scope().client
     sentry_sdk.init(
@@ -53,18 +53,23 @@ def transactions() -> Iterator[list[dict[str, Any]]]:
         transport=transport,
     )
     try:
-        yield transport.transactions
+        yield transport.spans
     finally:
         sentry_sdk.get_global_scope().set_client(previous)
 
 
-def _consumer(transactions: list[dict[str, Any]]) -> dict[str, Any]:
-    matches = [t for t in transactions if t.get("transaction") == "queue_consumer_transaction"]
-    assert len(matches) == 1, [t.get("transaction") for t in transactions]
+def _attr(span: dict[str, Any], key: str) -> Any:
+    return span["attributes"][key]["value"]
+
+
+def _consumer(spans: list[dict[str, Any]]) -> dict[str, Any]:
+    sentry_sdk.flush()
+    matches = [s for s in spans if s.get("name") == "queue_consumer_transaction"]
+    assert len(matches) == 1, [s.get("name") for s in spans]
     return matches[0]
 
 
-def test_publish_injects_sentry_headers(transactions: list[dict[str, Any]]) -> None:
+def test_publish_injects_sentry_headers(spans: list[dict[str, Any]]) -> None:
     (headers,) = list(SentryTracing().trace_publish(["say_hello"]))
     sentry = headers["sentry"]
     assert isinstance(sentry, dict)
@@ -73,15 +78,16 @@ def test_publish_injects_sentry_headers(transactions: list[dict[str, Any]]) -> N
     assert len(sentry["sentry-trace"].split("-")[0]) == 32  # ty: ignore[invalid-argument-type, missing-attribute]
 
 
-def test_publish_emits_one_span_per_entrypoint(transactions: list[dict[str, Any]]) -> None:
+def test_publish_emits_one_span_per_entrypoint(spans: list[dict[str, Any]]) -> None:
     headers = list(SentryTracing().trace_publish(["a", "b", "c"]))
     assert len(headers) == 3
-    producer = next(t for t in transactions if t.get("transaction") == "queue_producer_transaction")
-    span_destinations = [s["data"]["messaging.destination.name"] for s in producer.get("spans", [])]
+    sentry_sdk.flush()
+    publish_spans = [s for s in spans if _attr(s, "sentry.op") == "queue.publish"]
+    span_destinations = [_attr(s, "messaging.destination.name") for s in publish_spans]
     assert span_destinations == ["a", "b", "c"]
 
 
-async def test_consumer_continues_producer_trace(transactions: list[dict[str, Any]]) -> None:
+async def test_consumer_continues_producer_trace(spans: list[dict[str, Any]]) -> None:
     tracing = SentryTracing()
     (headers,) = list(tracing.trace_publish(["say_hello"]))
     sentry = headers["sentry"]
@@ -91,10 +97,10 @@ async def test_consumer_continues_producer_trace(transactions: list[dict[str, An
     async with tracing.trace_process(_make_job(headers)):
         pass
 
-    assert _consumer(transactions)["contexts"]["trace"]["trace_id"] == publish_trace_id
+    assert _consumer(spans)["trace_id"] == publish_trace_id
 
 
-async def test_consumer_records_job_metadata(transactions: list[dict[str, Any]]) -> None:
+async def test_consumer_records_job_metadata(spans: list[dict[str, Any]]) -> None:
     tracing = SentryTracing()
     (headers,) = list(tracing.trace_publish(["say_hello"]))
     job = _make_job(headers)
@@ -102,13 +108,15 @@ async def test_consumer_records_job_metadata(transactions: list[dict[str, Any]])
     async with tracing.trace_process(job):
         pass
 
-    (span,) = [s for s in _consumer(transactions)["spans"] if s["op"] == "queue.process"]
-    assert span["data"]["messaging.message.id"] == job.id
-    assert span["data"]["messaging.destination.name"] == job.entrypoint
-    assert span["data"]["messaging.message.body.size"] == len(job.payload or b"")
+    sentry_sdk.flush()
+    (span,) = [s for s in spans if _attr(s, "sentry.op") == "queue.process"]
+    assert _attr(span, "messaging.message.id") == job.id
+    assert _attr(span, "messaging.destination.name") == job.entrypoint
+    assert _attr(span, "messaging.message.body.size") == len(job.payload or b"")
 
 
-async def test_process_is_noop_without_sentry_key(transactions: list[dict[str, Any]]) -> None:
+async def test_process_is_noop_without_sentry_key(spans: list[dict[str, Any]]) -> None:
     async with SentryTracing().trace_process(_make_job({"otel": {"traceparent": "x"}})):
         pass
-    assert not [t for t in transactions if t.get("transaction") == "queue_consumer_transaction"]
+    sentry_sdk.flush()
+    assert not [s for s in spans if s.get("name") == "queue_consumer_transaction"]
