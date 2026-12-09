@@ -57,7 +57,9 @@ def normalize_enqueue_params(
     )
 
     dedupe_key = [None] * len(normed_entrypoint) if dedupe_key is None else dedupe_key
-    normed_dedupe_key = dedupe_key if isinstance(dedupe_key, list) else [dedupe_key]
+    normed_dedupe_key: list[str | None] = (
+        dedupe_key if isinstance(dedupe_key, list) else [dedupe_key]
+    )
 
     normed_headers: list[Mapping[str, object] | None] = (
         [None] * len(normed_entrypoint)
