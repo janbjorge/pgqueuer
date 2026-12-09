@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import warnings
 from collections.abc import Callable, MutableMapping
 from contextlib import suppress
 from datetime import timedelta
+from typing import TypeGuard
 
 import anyio
 import croniter
@@ -13,7 +15,20 @@ from pgqueuer.core import executors, logconfig, tm
 from pgqueuer.domain import models, types
 from pgqueuer.domain.types import ScheduleId
 from pgqueuer.ports import RepositoryPort
-from pgqueuer.ports.repository import SchemaVerifier
+from pgqueuer.ports.repository import (
+    FencedScheduleRepository,
+    ScheduleRepositoryPort,
+    SchemaVerifier,
+    accepts_keyword,
+)
+
+
+def supports_fenced_schedule_release(
+    repository: ScheduleRepositoryPort,
+) -> TypeGuard[FencedScheduleRepository]:
+    """Return True when *repository* accepts ``expected_updated`` on ``set_schedule_queued``."""
+    return accepts_keyword(repository.set_schedule_queued, "expected_updated")
+
 
 # A release that does not finish in time is skipped: the stale-heartbeat reclaim frees the row.
 RELEASE_TIMEOUT = timedelta(seconds=10)
@@ -39,6 +54,32 @@ class SchedulerManager:
         init=False,
         default_factory=set,
     )
+    fenced_queries: FencedScheduleRepository | None = dataclasses.field(
+        init=False,
+        default=None,
+    )
+    warned_unfenced_release: bool = dataclasses.field(
+        init=False,
+        default=False,
+    )
+
+    def __post_init__(self) -> None:
+        if supports_fenced_schedule_release(self.queries):
+            self.fenced_queries = self.queries
+
+    def warn_unfenced_release(self) -> None:
+        if self.warned_unfenced_release:
+            return
+        self.warned_unfenced_release = True
+        warnings.warn(
+            f"{type(self.queries).__name__}.set_schedule_queued does not accept "
+            "expected_updated, so schedule releases are not fenced to this run. "
+            "Add the expected_updated keyword argument (see "
+            "pgqueuer.ports.repository.FencedScheduleRepository). "
+            "The next major release requires it.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
     def schedule(
         self,
@@ -106,6 +147,9 @@ class SchedulerManager:
                 f"The {self.queries.qbe.settings.queue_table_log} table is missing "
                 "please run 'pgq upgrade'"
             )
+
+        if self.fenced_queries is None:
+            self.warn_unfenced_release()
 
         if to_clean := {k.entrypoint for k, v in self.registry.items() if v.parameters.clean_old}:
             # Spare expressions still registered, so a due next_run survives restart.
@@ -208,10 +252,14 @@ class SchedulerManager:
                 anyio.CancelScope(shield=True),
                 anyio.move_on_after(RELEASE_TIMEOUT.total_seconds()),
             ):
-                await self.queries.set_schedule_queued(
-                    {schedule.id},
-                    expected_updated={schedule.id: schedule.updated},
-                )
+                if self.fenced_queries is not None:
+                    await self.fenced_queries.set_schedule_queued(
+                        {schedule.id},
+                        expected_updated={schedule.id: schedule.updated},
+                    )
+                else:
+                    self.warn_unfenced_release()
+                    await self.queries.set_schedule_queued({schedule.id})
 
     async def _heartbeat_loop(self, finished: asyncio.Event) -> None:
         """Send heartbeats until schedule fetching and dispatch have finished.

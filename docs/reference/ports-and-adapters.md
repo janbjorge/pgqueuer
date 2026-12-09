@@ -62,7 +62,7 @@ class QueueRepositoryPort(Protocol):
     async def clear_queue(self, entrypoint=None) -> None: ...
     async def queue_size(self) -> list[QueueStatistics]: ...
     async def mark_job_as_cancelled(self, ids) -> None: ...
-    async def update_heartbeat(self, job_ids, *, queue_manager_id=None) -> None: ...
+    async def update_heartbeat(self, job_ids) -> None: ...
     async def queued_work(self, entrypoints) -> int: ...
 ```
 
@@ -107,6 +107,31 @@ major release removes this fallback and moves the two methods into
 class NotificationListener(Protocol):
     async def add_listener(self, channel, callback) -> None: ...
     async def remove_listener(self, channel, callback) -> None: ...
+```
+
+**FencedHeartbeatRepository**: job heartbeat updates fenced to the worker that
+holds the job. It is separate from `QueueRepositoryPort`, so a custom repository
+whose `update_heartbeat` omits `queue_manager_id` still works. The core then
+calls `update_heartbeat(job_ids)` and emits a `DeprecationWarning`. The next
+major release moves `queue_manager_id` into `QueueRepositoryPort.update_heartbeat`.
+
+```python
+@runtime_checkable
+class FencedHeartbeatRepository(Protocol):
+    async def update_heartbeat(self, job_ids, *, queue_manager_id=None) -> None: ...
+```
+
+**FencedScheduleRepository**: schedule release fenced on the fetched `updated`
+timestamp. It is separate from `ScheduleRepositoryPort`, so a custom repository
+whose `set_schedule_queued` omits `expected_updated` still works. The core then
+calls `set_schedule_queued(ids)` and emits a `DeprecationWarning`. The next
+major release moves `expected_updated` into
+`ScheduleRepositoryPort.set_schedule_queued`.
+
+```python
+@runtime_checkable
+class FencedScheduleRepository(Protocol):
+    async def set_schedule_queued(self, ids, *, expected_updated=None) -> None: ...
 ```
 
 **SchemaManagementPort**: DDL operations:

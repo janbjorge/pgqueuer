@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import random
+import warnings
 from contextlib import suppress
 from datetime import timedelta
-from typing import Generic, Protocol, Self, TypeAlias, TypeVar
+from typing import Generic, Protocol, Self, TypeAlias, TypeGuard, TypeVar
 
 from pgqueuer.core import logconfig
 from pgqueuer.domain import models, types
+from pgqueuer.ports.repository import FencedHeartbeatRepository, accepts_keyword
 
 T = TypeVar("T")
 
@@ -143,12 +145,7 @@ class JobLogSink(Protocol):
 class HeartbeatSink(Protocol):
     """Narrow port: accepts batched heartbeat updates."""
 
-    async def update_heartbeat(
-        self,
-        job_ids: list[types.JobId],
-        *,
-        queue_manager_id: types.QueueManagerId | None = None,
-    ) -> None: ...
+    async def update_heartbeat(self, job_ids: list[types.JobId]) -> None: ...
 
 
 @dataclasses.dataclass
@@ -161,12 +158,43 @@ class JobStatusLogBuffer(TimedOverflowBuffer[JobLogEntry]):
         await self.repository.log_jobs(items)
 
 
+def supports_fenced_heartbeat(repository: HeartbeatSink) -> TypeGuard[FencedHeartbeatRepository]:
+    """Return True when *repository* accepts ``queue_manager_id`` on ``update_heartbeat``."""
+    return accepts_keyword(repository.update_heartbeat, "queue_manager_id")
+
+
 @dataclasses.dataclass
 class HeartbeatBuffer(TimedOverflowBuffer[types.JobId]):
     """Batched buffer for heartbeat updates."""
 
     repository: HeartbeatSink
     queue_manager_id: types.QueueManagerId | None = None
+    fenced_repository: FencedHeartbeatRepository | None = dataclasses.field(
+        init=False,
+        default=None,
+    )
+
+    def __post_init__(self) -> None:
+        if self.queue_manager_id is None:
+            return
+        if supports_fenced_heartbeat(self.repository):
+            self.fenced_repository = self.repository
+            return
+        warnings.warn(
+            f"{type(self.repository).__name__}.update_heartbeat does not accept "
+            "queue_manager_id, so job heartbeats are not fenced to this worker. "
+            "Add the queue_manager_id keyword argument (see "
+            "pgqueuer.ports.repository.FencedHeartbeatRepository). "
+            "The next major release requires it.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
     async def flush_items(self, items: list[types.JobId]) -> None:
-        await self.repository.update_heartbeat(items, queue_manager_id=self.queue_manager_id)
+        if self.fenced_repository is not None and self.queue_manager_id is not None:
+            await self.fenced_repository.update_heartbeat(
+                items,
+                queue_manager_id=self.queue_manager_id,
+            )
+            return
+        await self.repository.update_heartbeat(items)

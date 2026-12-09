@@ -19,12 +19,25 @@
 - `Queries.channel`, `InMemoryQueries.channel` and the `NotificationChannel`
   protocol. The core reads the channel from the repository. A repository
   without `channel` still works: the core then reads `qbe.settings.channel`.
+- `FencedHeartbeatRepository` and `FencedScheduleRepository` runtime-checkable
+  protocols in `pgqueuer.ports.repository`. `Queries` and `InMemoryQueries`
+  satisfy both.
 
 ### Deprecated
 
 - The `driver` argument of `CompletionWatcher`. It now emits a
   `DeprecationWarning`. Pass only `queries=`. It will be removed in the next
   major release.
+- Custom repositories whose `update_heartbeat` does not accept the
+  `queue_manager_id` keyword argument. `QueueManager` and `HeartbeatBuffer`
+  still call `update_heartbeat(job_ids)` without fencing and emit a
+  `DeprecationWarning`. The next major release requires `queue_manager_id`
+  (#1279).
+- Custom repositories whose `set_schedule_queued` does not accept the
+  `expected_updated` keyword argument. `SchedulerManager` still calls
+  `set_schedule_queued(ids)` without fencing and emits a
+  `DeprecationWarning`. The next major release requires `expected_updated`
+  (#1281).
 
 ### Fixed
 
@@ -59,12 +72,6 @@
 
 Upgrade notes. Read these before you upgrade:
 
-- **Breaking for custom repositories:** `QueueManager` calls
-  `update_heartbeat(job_ids, *, queue_manager_id=...)`. A custom repository
-  must accept the `queue_manager_id` keyword (#1279).
-- **Breaking for custom repositories:** `SchedulerManager` calls
-  `set_schedule_queued(ids, *, expected_updated=...)`. A custom repository
-  must accept the `expected_updated` keyword (#1281).
 - **Breaking:** a sync schedule handler raises `TypeError` at registration.
   Define it with `async def`. Wrap blocking code in `asyncio.to_thread()`
   (#1281).
