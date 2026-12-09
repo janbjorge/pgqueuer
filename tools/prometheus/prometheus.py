@@ -16,7 +16,7 @@ from pgqueuer.queries import Queries
 
 def get_queries(request: Request) -> Queries:
     """Retrieve the Queries object from the FastAPI application state."""
-    pgq_queries = request.app.extra["pgq_queries"]
+    pgq_queries = request.app.state.pgq_queries
     assert isinstance(pgq_queries, Queries)
     return pgq_queries
 
@@ -25,7 +25,7 @@ def get_queries(request: Request) -> Queries:
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Context manager for initializing and tearing down resources on app startup and shutdown."""
     connection = await asyncpg.connect()
-    app.extra["pgq_queries"] = Queries(AsyncpgDriver(connection))
+    app.state.pgq_queries = Queries(AsyncpgDriver(connection))
     try:
         yield
     finally:
