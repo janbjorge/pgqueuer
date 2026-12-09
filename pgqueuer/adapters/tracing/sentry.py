@@ -30,27 +30,29 @@ class SentryTracing(TracingProtocol):
 
         import sentry_sdk
 
-        with sentry_sdk.start_transaction(
-            op="function",
+        with sentry_sdk.start_span(
             name="queue_producer_transaction",
+            attributes={"sentry.op": "function"},
         ) as transaction:
             for entrypoint in entrypoints:
                 with sentry_sdk.start_span(
-                    op="queue.publish",
                     name="queue_producer",
-                ) as span:
-                    span.set_data("messaging.destination.name", entrypoint)
+                    attributes={
+                        "sentry.op": "queue.publish",
+                        "messaging.destination.name": entrypoint,
+                    },
+                ):
                     yield {
                         "sentry": {
                             "sentry-trace": sentry_sdk.get_traceparent(),
                             "baggage": sentry_sdk.get_baggage(),
                         }
                     }
-            transaction.set_status("ok")
+            transaction.status = "ok"
 
     @asynccontextmanager
     async def trace_process(self, job: Job) -> AsyncGenerator[None, None]:
-        """Wrap consumer processing of *job* in a Sentry transaction + span."""
+        """Wrap consumer processing of *job* in a Sentry segment + span."""
         if not has_sentry() or job.headers is None:
             yield
             return
@@ -61,39 +63,30 @@ class SentryTracing(TracingProtocol):
 
         import sentry_sdk
 
-        with (
-            sentry_sdk.start_transaction(
-                sentry_sdk.continue_trace(
-                    sentry_trace_headers,
-                    op="function",
+        with sentry_sdk.isolation_scope():
+            sentry_sdk.continue_trace(sentry_trace_headers)
+            with (
+                sentry_sdk.start_span(
                     name="queue_consumer_transaction",
-                )
-            ) as transaction,
-            sentry_sdk.start_span(
-                op="queue.process",
-                name="queue_consumer",
-            ) as span,
-        ):
-            span.set_data(
-                "messaging.message.id",
-                job.id,
-            )
-            span.set_data(
-                "messaging.destination.name",
-                job.entrypoint,
-            )
-            span.set_data(
-                "messaging.message.body.size",
-                len(job.payload or b""),
-            )
-            span.set_data(
-                "messaging.message.receive.latency",
-                round((job.updated - job.created).total_seconds() * 1000),
-            )
-
-            try:
-                yield
-                transaction.set_status("ok")
-            except Exception:
-                transaction.set_status("internal_error")
-                raise
+                    attributes={"sentry.op": "function"},
+                    parent_span=None,
+                ) as transaction,
+                sentry_sdk.start_span(
+                    name="queue_consumer",
+                    attributes={
+                        "sentry.op": "queue.process",
+                        "messaging.message.id": job.id,
+                        "messaging.destination.name": job.entrypoint,
+                        "messaging.message.body.size": len(job.payload or b""),
+                        "messaging.message.receive.latency": round(
+                            (job.updated - job.created).total_seconds() * 1000
+                        ),
+                    },
+                ),
+            ):
+                try:
+                    yield
+                    transaction.status = "ok"
+                except Exception:
+                    transaction.status = "error"
+                    raise
