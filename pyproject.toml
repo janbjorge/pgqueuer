@@ -265,6 +265,7 @@ unsound-yield = "error"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 timeout = "20"
 timeout_func_only = true
 # -n 2: modest parallelism; each xdist worker gets its own session-scoped

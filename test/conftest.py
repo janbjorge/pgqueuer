@@ -126,7 +126,7 @@ def clean_connection_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(scope="session")
-async def postgres_container() -> AsyncGenerator[str, None]:
+def postgres_container() -> Generator[str, None, None]:
     if external_postgres_dsn := os.environ.get("EXTERNAL_POSTGRES_DSN"):
         yield external_postgres_dsn
         return
