@@ -1007,13 +1007,12 @@ async def test_dequeue_returns_batch_with_non_object_headers(apgdriver: db.Drive
     assert {job.id: job.headers for job in jobs} == {plain: None, bad: None}
 
 
-POSTGREST_GUIDE = Path("docs/integrations/postgrest.md")
+POSTGREST_GUIDE = Path("docs/integrations/postgrest.md").read_text(encoding="utf-8")
 
 
 async def test_postgrest_guide_payload_reaches_the_worker_as_bytes(apgdriver: db.Driver) -> None:
     """PostgREST reads the JSON body into typed arguments, so bytea takes hex, not base64."""
-    guide = POSTGREST_GUIDE.read_text(encoding="utf-8")
-    (literal,) = re.findall(r'"payload": ("[^"]+")', guide)
+    (literal,) = re.findall(r'"payload": ("[^"]+")', POSTGREST_GUIDE)
 
     (row,) = await apgdriver.fetch(
         "SELECT payload FROM json_to_record($1::text::json) AS body(payload bytea)",
