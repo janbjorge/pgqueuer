@@ -447,11 +447,11 @@ class JobTable:
             or row.queue_manager_id == job.queue_manager_id
         )
 
-    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> bool:
+    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> JobRow | None:
         job_id = int(job.id)
         # Gone (cleared) or owned by a newer picker: leave the existing log alone.
         if job_id not in self.rows or not self.owned_by(job):
-            return False
+            return None
         row = self.rows[job_id]
         self.release(row)
         if status == "failed":
@@ -463,7 +463,7 @@ class JobTable:
         else:
             self.rows.pop(job_id)
             self.dedupe.forget(job_id)
-        return True
+        return row
 
     def retry(self, job: models.Job, delay: timedelta, now: datetime) -> JobRow | None:
         row = self.rows.get(int(job.id))
@@ -659,8 +659,8 @@ class JobTable:
         rows = [
             job
             for job in self.rows.values()
-            if (statuses is None or job.status in statuses)
-            and (entrypoints is None or job.entrypoint in entrypoints)
+            if (not statuses or job.status in statuses)
+            and (not entrypoints or job.entrypoint in entrypoints)
         ]
         rows.sort(key=lambda job: (-job.priority, job.id))
         return [job.to_model() for job in rows[offset : offset + limit]]
