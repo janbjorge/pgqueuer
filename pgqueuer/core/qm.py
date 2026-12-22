@@ -6,7 +6,7 @@ import functools
 import random
 import uuid
 from collections.abc import AsyncGenerator, Callable, MutableMapping
-from contextlib import nullcontext, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from datetime import timedelta
 from typing import get_args
 
@@ -78,6 +78,12 @@ class QueueManager:
     unwritten_job_logs: list[buffers.JobLogEntry] = dataclasses.field(
         init=False,
         default_factory=list,
+    )
+
+    # True once the run loop has left and only in-flight jobs remain.
+    draining: bool = dataclasses.field(
+        init=False,
+        default=False,
     )
 
     # Minimum sleep before re-checking the queue. Prevents busy-looping when a
@@ -402,6 +408,15 @@ class QueueManager:
             return max(soonest, self.min_dequeue_poll_interval)
         return dequeue_timeout
 
+    @asynccontextmanager
+    async def mark_draining_on_exit(self) -> AsyncGenerator[None, None]:
+        """Set ``draining`` when the run loop leaves, before the running jobs finish."""
+        self.draining = False
+        try:
+            yield
+        finally:
+            self.draining = True
+
     async def run(
         self,
         dequeue_timeout: timedelta = timedelta(seconds=30),
@@ -496,6 +511,8 @@ class QueueManager:
                 else nullcontext()
             ),
             tm.cancel_on_exit(asyncio.create_task(self.shutdown.wait())) as shutdown_task,
+            # Last, so it exits before TaskManager waits for the running jobs.
+            self.mark_draining_on_exit(),
         ):
 
             async def poll() -> timedelta:

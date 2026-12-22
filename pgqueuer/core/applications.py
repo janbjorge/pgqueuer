@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
-from collections.abc import Callable, MutableMapping
+from collections.abc import AsyncGenerator, Callable, MutableMapping
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -230,20 +231,42 @@ class PgQueuer:
             ),
             asyncio.create_task(self.sm.run()),
         ]
+        async with self.stop_managers_on_exit(*tasks):
+            await asyncio.gather(*tasks)
+
+    @contextlib.asynccontextmanager
+    async def stop_managers_on_exit(
+        self,
+        queue_task: asyncio.Task[None],
+        scheduler_task: asyncio.Task[None],
+    ) -> AsyncGenerator[None, None]:
+        """Stop both manager tasks on exit."""
         raised: BaseException | None = None
         try:
-            await asyncio.gather(*tasks)
+            yield
         except BaseException as exc:
             raised = exc
             raise
         finally:
-            self.shutdown.set()
-            for t in tasks:
-                t.cancel()
-            for outcome in await asyncio.gather(*tasks, return_exceptions=True):
-                # ty drops the except branch's `raised = exc` (it re-raises), so it sees None here.
-                if isinstance(outcome, Exception) and outcome is not raised:  # ty: ignore[redundant-condition-strict]
-                    logconfig.logger.error("Manager failed during shutdown", exc_info=outcome)
+            await self.stop_managers(queue_task, scheduler_task, raised)
+
+    async def stop_managers(
+        self,
+        queue_task: asyncio.Task[None],
+        scheduler_task: asyncio.Task[None],
+        raised: BaseException | None,
+    ) -> None:
+        """Stop and await both managers. Log each failure that is not *raised*."""
+        self.shutdown.set()
+        # A cancel during the drain reaches the handlers, and their jobs are then
+        # logged 'canceled' and deleted. The gather below waits for the drain.
+        if not self.qm.draining:
+            queue_task.cancel()
+        scheduler_task.cancel()
+        outcomes = await asyncio.gather(queue_task, scheduler_task, return_exceptions=True)
+        for outcome in outcomes:
+            if isinstance(outcome, Exception) and outcome is not raised:
+                logconfig.logger.error("Manager failed during shutdown", exc_info=outcome)
 
     def entrypoint(
         self,
