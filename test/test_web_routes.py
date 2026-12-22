@@ -608,6 +608,31 @@ class TestGotoJob:
         assert 'action="http://testserver/jobs/goto"' in response.text
 
 
+class TestBadInput:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/jobs?page=999999999999999999999",
+            "/partials/jobs?page=999999999999999999999",
+            "/jobs/99999999999999999999",
+            "/workers?stale_after=999999999999999",
+            "/partials/workers?stale_after=999999999999999",
+            "/jobs?entrypoint=%00",
+        ],
+    )
+    async def test_get_is_rejected(self, client: httpx.AsyncClient, url: str) -> None:
+        assert (await client.get(url)).status_code == 422
+
+    @pytest.mark.parametrize("raw", ["abc", "99999999999999999999"])
+    async def test_requeue_id_is_rejected(self, client: httpx.AsyncClient, raw: str) -> None:
+        response = await client.post("/jobs/requeue", data={"ids": raw})
+        assert response.status_code == 422
+
+    async def test_cancel_id_is_rejected(self, client: httpx.AsyncClient) -> None:
+        response = await client.post("/jobs/99999999999999999999/cancel")
+        assert response.status_code == 422
+
+
 class TestFailuresSelectAll:
     async def test_header_checkbox_present_with_held_jobs(
         self, client: httpx.AsyncClient, queries: InMemoryQueries

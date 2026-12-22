@@ -7,7 +7,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
-    from fastapi import APIRouter, Depends, HTTPException, Request, Response, params
+    from fastapi import (
+        APIRouter,
+        Depends,
+        Form,
+        HTTPException,
+        Path as PathParam,
+        Query,
+        Request,
+        Response,
+        params,
+    )
     from fastapi.responses import (
         FileResponse,
         HTMLResponse,
@@ -23,6 +33,8 @@ except ImportError as e:
 
 from typing import Annotated
 
+from pydantic import Field
+
 from pgqueuer.adapters.web.deps import get_broadcaster, get_insights, get_management
 from pgqueuer.adapters.web.payload import render_payload
 from pgqueuer.adapters.web.sse import Broadcaster
@@ -32,6 +44,13 @@ from pgqueuer.core.insights import (
     default_stale_threshold,
 )
 from pgqueuer.domain import errors, models, types
+
+# Bounds keep a hostile number out of int8, OFFSET and timedelta, which fail with a 500.
+JobIdParam = Annotated[int, PathParam(le=2**63 - 1)]
+CountParam = Annotated[int, Query(le=2**31 - 1)]
+# PostgreSQL text cannot hold NUL.
+TextParam = Annotated[str, Query(pattern=r"^[^\x00]*$")]
+FormIds = Annotated[list[Annotated[int, Field(le=2**63 - 1)]] | None, Form()]
 
 
 def static_media_type(filename: str) -> str | None:
@@ -410,8 +429,8 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         request: Request,
         insights: Annotated[InsightsService, Depends(get_insights)],
         status: str = "",
-        entrypoint: str = "",
-        page: int = 1,
+        entrypoint: TextParam = "",
+        page: CountParam = 1,
     ) -> HTMLResponse:
         return render(
             request,
@@ -424,8 +443,8 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         request: Request,
         insights: Annotated[InsightsService, Depends(get_insights)],
         status: str = "",
-        entrypoint: str = "",
-        page: int = 1,
+        entrypoint: TextParam = "",
+        page: CountParam = 1,
     ) -> HTMLResponse:
         return render(
             request,
@@ -445,7 +464,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
     @router.get("/jobs/{job_id}", name="job_detail", response_class=HTMLResponse)
     async def job_detail(
         request: Request,
-        job_id: int,
+        job_id: JobIdParam,
         insights: Annotated[InsightsService, Depends(get_insights)],
     ) -> HTMLResponse:
         job = await insights.job(types.JobId(job_id))
@@ -498,7 +517,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
     async def workers(
         request: Request,
         insights: Annotated[InsightsService, Depends(get_insights)],
-        stale_after: int = 0,
+        stale_after: CountParam = 0,
     ) -> HTMLResponse:
         return render(request, "workers.html", await workers_context(insights, stale_after))
 
@@ -506,7 +525,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
     async def partial_workers(
         request: Request,
         insights: Annotated[InsightsService, Depends(get_insights)],
-        stale_after: int = 0,
+        stale_after: CountParam = 0,
     ) -> HTMLResponse:
         return render(
             request,
@@ -545,7 +564,7 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         dependencies=[Depends(verify_same_origin)],
     )
     async def cancel_job(
-        job_id: int,
+        job_id: JobIdParam,
         management: Annotated[QueueManagementService, Depends(get_management)],
     ) -> Response:
         await management.cancel([types.JobId(job_id)])
@@ -557,14 +576,12 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         dependencies=[Depends(verify_same_origin)],
     )
     async def requeue_jobs_action(
-        request: Request,
         management: Annotated[QueueManagementService, Depends(get_management)],
+        ids: FormIds = None,
     ) -> Response:
-        form = await request.form()
-        ids = [types.JobId(int(raw)) for raw in form.getlist("ids") if isinstance(raw, str)]
         if ids:
             try:
-                await management.requeue(ids)
+                await management.requeue([types.JobId(job_id) for job_id in ids])
             except errors.DuplicateJobError:
                 # htmx swaps 409 only with the htmx-config in base.html.
                 return PlainTextResponse(
