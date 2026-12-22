@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
@@ -8,7 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import opentelemetry.trace
 
-from pgqueuer.domain.models import Job
+from pgqueuer.domain.models import Job, safe_str
 from pgqueuer.ports.tracing import TracingProtocol
 
 
@@ -170,6 +171,9 @@ class OpenTelemetryTracing(TracingProtocol):
             with tracer.start_as_current_span(
                 f"process {job.entrypoint}",
                 kind=opentelemetry.trace.SpanKind.CONSUMER,
+                # Recorded below; the automatic record calls str(exc) unguarded.
+                record_exception=False,
+                set_status_on_exception=False,
             ) as span:
                 span.set_attribute("messaging.system", "pgqueuer")
                 span.set_attribute("messaging.destination.name", job.entrypoint)
@@ -190,11 +194,13 @@ class OpenTelemetryTracing(TracingProtocol):
                 except Exception as exc:
                     span.set_status(
                         opentelemetry.trace.StatusCode.ERROR,
-                        description=str(exc),
+                        description=safe_str(exc),
                     )
                     # error.type is Conditionally Required when the operation fails.
                     span.set_attribute("error.type", type(exc).__qualname__)
-                    span.record_exception(exc)
+                    # The SDK calls str(exc); its failure must not replace the job's exception.
+                    with contextlib.suppress(Exception):
+                        span.record_exception(exc)
                     raise
         finally:
             opentelemetry.context.detach(token)

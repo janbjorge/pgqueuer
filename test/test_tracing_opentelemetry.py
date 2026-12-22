@@ -337,3 +337,16 @@ async def test_trace_process_graceful_without_otel(monkeypatch: pytest.MonkeyPat
     async with t.trace_process(job):
         reached = True
     assert reached
+
+
+async def test_exception_that_cannot_print_is_not_replaced(
+    tracing: OpenTelemetryTracing,
+) -> None:
+    class UnprintableError(Exception):
+        def __str__(self) -> str:
+            raise AttributeError("no such field")
+
+    headers = {"otel": {"traceparent": "00-" + "1" * 32 + "-" + "1" * 16 + "-01"}}
+    with pytest.raises(UnprintableError):
+        async with tracing.trace_process(_make_job(headers)):
+            raise UnprintableError

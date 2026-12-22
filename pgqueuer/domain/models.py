@@ -329,6 +329,14 @@ class OverviewSnapshot(BaseModel):
     failed_recent: int = 0
 
 
+def safe_str(exc: BaseException) -> str:
+    """Return str(exc); user code can make it raise, and a failed job must still be handled."""
+    try:
+        return str(exc)
+    except Exception:  # noqa: BLE001
+        return "<exception str() failed>"
+
+
 class TracebackRecord(BaseModel):
     job_id: JobId
     timestamp: datetime
@@ -363,15 +371,11 @@ class TracebackRecord(BaseModel):
         job_id: JobId,
         additional_context: dict[str, object] | None = None,
     ) -> TracebackRecord:
-        try:
-            message = str(exc)
-        except Exception:  # noqa: BLE001 - user code; the job must still be logged
-            message = "<exception str() failed>"
         return cls(
             job_id=job_id,
             timestamp=utc_now(),
             exception_type=exc.__class__.__name__,
-            exception_message=message,
+            exception_message=safe_str(exc),
             traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
             additional_context=additional_context,
         )
