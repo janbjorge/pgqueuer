@@ -157,13 +157,19 @@ async def test_completion_exit_waits_for_uncancelled_waiter(apgdriver: db.Driver
 async def test_completion_exit_polls_for_lost_notify(
     driver: InMemoryDriver,
     queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exit keeps polling until a job whose NOTIFY never came resolves (#885)."""
     (jid,) = await queries.enqueue(["fetch"], [None], [0])
 
+    async def lose_event(operation: str) -> None:
+        pass
+
+    monkeypatch.setattr(queries, "emit_table_changed", lose_event)
+
     async def cancel_later() -> None:
         await asyncio.sleep(0.2)
-        await queries.mark_job_as_cancelled([jid])  # emits no table_changed
+        await queries.mark_job_as_cancelled([jid])
 
     async def watch() -> asyncio.Future[JOB_STATUS]:
         async with CompletionWatcher(
