@@ -255,7 +255,7 @@ async def test_health_check_waits_after_a_probe_that_fails_at_once() -> None:
         probes.append(health_check_event_id)
         raise ConnectionError("blip")
 
-    bus.notify_health_check = refuse  # ty: ignore[invalid-assignment]
+    bus.notify_health_check = refuse
     ql = make_listener(bus, health_check_interval=timedelta(seconds=10))
     ql.listening.set()
     checks = asyncio.create_task(ql.run_periodic_health_check(asyncio.Event()))
