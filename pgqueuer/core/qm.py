@@ -248,9 +248,17 @@ class QueueManager:
                 for x in self.entrypoint_registry
             }
 
+            size = batch_size
+            if global_concurrency_limit is not None:
+                # The statement skips rows of this worker with a late heartbeat, so
+                # also cap on what runs here.
+                size = min(size, global_concurrency_limit - len(self.job_context))
+                if size < 1:
+                    break
+
             if not (
                 jobs := await self.queries.dequeue(
-                    batch_size=batch_size,
+                    batch_size=size,
                     entrypoints=entrypoints,
                     queue_manager_id=self.queue_manager_id,
                     global_concurrency_limit=global_concurrency_limit,

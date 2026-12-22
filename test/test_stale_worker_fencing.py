@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -393,3 +394,33 @@ async def test_resent_retry_leaves_the_next_attempt_running(
     await dequeue_ep(repository, worker)
     await repository.retry_job(first, timedelta(0), None)
     assert [(s.status, s.count) for s in await repository.queue_size()] == [("picked", 1)]
+
+
+async def test_late_heartbeats_do_not_lift_the_worker_limit(queries: InMemoryQueries) -> None:
+    """Running jobs with a late heartbeat still count against max_concurrent_tasks."""
+    qm = QueueManager(queries)
+    started: list[bytes | None] = []
+    release = asyncio.Event()
+
+    @qm.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        started.append(job.payload)
+        if job.payload == b"block":
+            await queries.enqueue(["ep"] * 4, [b"next"] * 4, [10] * 4)
+            time.sleep(0.6)  # noqa: ASYNC251 - stalls the loop past heartbeat_timeout
+        await release.wait()
+
+    await queries.enqueue(["ep"] * 2, [b"first", b"block"], [0] * 2)
+    run = asyncio.create_task(
+        qm.run(
+            batch_size=2,
+            max_concurrent_tasks=2,
+            heartbeat_timeout=timedelta(seconds=0.4),
+            dequeue_timeout=timedelta(seconds=0.05),
+        )
+    )
+    await asyncio.sleep(1.2)
+    assert len(started) == 2
+    release.set()
+    qm.shutdown.set()
+    await run
