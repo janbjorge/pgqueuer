@@ -174,7 +174,7 @@ class PgQueuer:
         return cls(
             connection=driver,
             channel=channel or Channel(""),
-            resources=resources or {},
+            resources={} if resources is None else resources,
             settings=settings,
             tracer=tracer,
         )
@@ -198,7 +198,7 @@ class PgQueuer:
             connection=driver,
             channel=channel or Channel(""),
             queries=inmem,
-            resources=resources or {},
+            resources={} if resources is None else resources,
             tracer=tracer,
         )
 
