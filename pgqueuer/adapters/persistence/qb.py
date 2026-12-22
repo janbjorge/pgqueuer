@@ -480,7 +480,13 @@ class QueryQueueBuilder:
         return f"""TRUNCATE {self.qualified.statistics_table}"""
 
     def build_delete_from_log_statistics_query(self) -> str:
-        return f"""DELETE FROM {self.qualified.statistics_table} WHERE entrypoint = ANY($1)"""
+        # Aggregation takes the same lock, then updates buckets in no fixed order.
+        stats = self.qualified.statistics_table
+        return f"""WITH guard AS MATERIALIZED (
+            SELECT pg_advisory_xact_lock(hashtext('{stats}')) IS NOT NULL AS proceed
+        )
+        DELETE FROM {stats}
+        WHERE (SELECT proceed FROM guard) AND entrypoint = ANY($1)"""
 
     def build_log_statistics_query(
         self,
@@ -871,20 +877,36 @@ class QuerySchedulerBuilder:
     RETURNING *;"""
 
     def build_set_schedule_queued_query(self) -> str:
+        # Heartbeat, release and delete lock their rows in id order, so they cannot deadlock.
         return f"""WITH expected AS (
             SELECT
                 UNNEST($1::bigint[]) AS id,
                 UNNEST($2::timestamptz[]) AS expected_updated
+        ), locked AS (
+            SELECT schedule.id
+            FROM {self.qualified.schedules_table} AS schedule
+            JOIN expected ON expected.id = schedule.id
+            WHERE expected.expected_updated IS NULL
+               OR schedule.updated = expected.expected_updated
+            ORDER BY schedule.id
+            FOR UPDATE OF schedule
         )
-        UPDATE {self.qualified.schedules_table} AS schedule
+        UPDATE {self.qualified.schedules_table}
         SET status = 'queued', last_run = NOW(), updated = NOW()
-        FROM expected
-        WHERE schedule.id = expected.id
-          AND (expected.expected_updated IS NULL OR schedule.updated = expected.expected_updated);
+        WHERE id IN (SELECT id FROM locked);
         """
 
     def build_update_schedule_heartbeat(self) -> str:
-        return f"UPDATE {self.qualified.schedules_table} SET heartbeat = NOW() WHERE id = ANY($1);"
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.schedules_table}
+            WHERE id = ANY($1)
+            ORDER BY id
+            FOR UPDATE
+        )
+        UPDATE {self.qualified.schedules_table}
+        SET heartbeat = NOW()
+        WHERE id IN (SELECT id FROM locked);
+        """
 
     def build_peek_schedule_query(self) -> str:
         return f"""SELECT * FROM {self.qualified.schedules_table} ORDER BY last_run ASC"""
@@ -894,17 +916,22 @@ class QuerySchedulerBuilder:
         return f"""WITH keep AS (
             SELECT UNNEST($3::text[]) AS entrypoint,
                    UNNEST($4::text[]) AS expression
+        ), locked AS (
+            SELECT id FROM {self.qualified.schedules_table}
+            WHERE id = ANY($1)
+                OR (
+                    entrypoint = ANY($2)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM keep
+                        WHERE keep.entrypoint = {self.qualified.schedules_table}.entrypoint
+                        AND keep.expression = {self.qualified.schedules_table}.expression
+                    )
+                )
+            ORDER BY id
+            FOR UPDATE
         )
         DELETE FROM {self.qualified.schedules_table}
-        WHERE id = ANY($1)
-            OR (
-                entrypoint = ANY($2)
-                AND NOT EXISTS (
-                    SELECT 1 FROM keep
-                    WHERE keep.entrypoint = {self.qualified.schedules_table}.entrypoint
-                    AND keep.expression = {self.qualified.schedules_table}.expression
-                )
-            )
+        WHERE id IN (SELECT id FROM locked)
         """
 
     def build_truncate_schedule_query(self) -> str:

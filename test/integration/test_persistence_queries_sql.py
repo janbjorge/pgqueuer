@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import timedelta
-from typing import get_args
+from typing import cast, get_args
 
 import asyncpg
 import pytest
@@ -441,3 +441,70 @@ async def test_schedule_heartbeat_update_persists_timestamps(
     assert len(after) == 1
     assert after[0].heartbeat > before[0].heartbeat
     assert after[0].updated == before[0].updated
+
+
+@pytest.mark.parametrize("writer", ["heartbeat", "release", "delete"])
+async def test_schedule_writers_lock_rows_in_id_order(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+    writer: str,
+) -> None:
+    """A writer that waits for the lowest id holds no other row, so it cannot deadlock."""
+    q = Queries(apgdriver)
+    keys = [
+        CronExpressionEntrypoint(CronEntrypoint(name), CronExpression("* * * * *"))
+        for name in ("a", "b")
+    ]
+    await q.insert_schedule(dict.fromkeys(keys, timedelta(0)))
+    low, high = sorted(schedule.id for schedule in await q.peek_schedule())
+    # An update moves the lowest id behind the other row, so a table scan reads it last.
+    await apgdriver.execute("UPDATE pgqueuer_schedules SET heartbeat = NOW() WHERE id = $1", low)
+    await apgdriver.execute("SET enable_indexscan = off")
+    await apgdriver.execute("SET enable_bitmapscan = off")
+    lock_row = "SELECT FROM pgqueuer_schedules WHERE id = $1 FOR UPDATE"
+
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        other.transaction(),
+        asyncio.timeout(10),
+    ):
+        await other.execute(lock_row, low)
+        if writer == "heartbeat":
+            tasks.create_task(q.update_schedule_heartbeat({low, high}))
+        elif writer == "release":
+            tasks.create_task(q.set_schedule_queued({low, high}))
+        else:
+            tasks.create_task(q.delete_schedule(set(), {key.entrypoint for key in keys}))
+        while not await other.fetchval("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"):
+            await asyncio.sleep(0.01)
+        await other.execute(lock_row, high)
+
+
+async def test_clear_statistics_waits_for_aggregation(apgdriver: AsyncpgDriver, dsn: str) -> None:
+    """Aggregation updates buckets in no fixed order, so a clear must not hold any meanwhile."""
+    q = Queries(apgdriver)
+    first, second = [
+        cast(int, row["id"])
+        for row in await apgdriver.fetch(
+            "INSERT INTO pgqueuer_statistics (count, created, entrypoint, priority, status)"
+            " VALUES (1, NOW(), 'ep', 0, 'successful'), (1, NOW(), 'ep', 1, 'successful')"
+            " RETURNING id"
+        )
+    ]
+    lock_row = "SELECT FROM pgqueuer_statistics WHERE id = $1 FOR UPDATE"
+
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        other.transaction(),
+        asyncio.timeout(10),
+    ):
+        await Queries(AsyncpgDriver(other)).aggregate_logs()
+        await other.execute(lock_row, second)
+        tasks.create_task(q.clear_statistics_log("ep"))
+        while not await other.fetchval("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"):
+            await asyncio.sleep(0.01)
+        await other.execute(lock_row, first)
+
+    assert await q.log_statistics(limit=None) == []
