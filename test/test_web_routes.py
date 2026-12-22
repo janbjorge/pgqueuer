@@ -436,6 +436,10 @@ class TestRenderPayload:
         assert rendered.kind == "binary"
         assert "bytes total" in rendered.text
 
+    @pytest.mark.parametrize("payload", (b"9" * 5000, b"[" * 100_000))
+    def test_json_python_cannot_load_is_text(self, payload: bytes) -> None:
+        assert render_payload(payload).kind == "text"
+
 
 class TestSparklineSvg:
     def test_empty_values(self) -> None:

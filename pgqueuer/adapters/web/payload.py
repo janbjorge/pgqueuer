@@ -23,5 +23,6 @@ def render_payload(payload: bytes | None, preview_bytes: int = 512) -> RenderedP
         return RenderedPayload(kind="binary", text=preview + suffix)
     try:
         return RenderedPayload(kind="json", text=json.dumps(json.loads(decoded), indent=2))
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, RecursionError):
+        # Also JSON that is valid but too large or too deep for Python to load.
         return RenderedPayload(kind="text", text=decoded)
