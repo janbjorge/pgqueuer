@@ -657,10 +657,12 @@ class QueryQueueBuilder:
         """
 
     def build_job_status_query(self) -> str:
+        # By id, not created: created is when the statement began, and a statement that
+        # waited for a row lock writes after one that began later.
         return f"""SELECT DISTINCT ON (job_id) job_id, status
         FROM   {self.qualified.queue_table_log}
         WHERE  job_id = ANY($1)
-        ORDER  BY job_id, created DESC, id DESC;
+        ORDER  BY job_id, id DESC;
         """
 
     def build_next_deferred_eta_query(self) -> str:

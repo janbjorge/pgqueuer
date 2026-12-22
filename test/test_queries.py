@@ -1087,3 +1087,16 @@ async def test_queries_from_psycopg_connection(dsn: str) -> None:
         assert sum(x.count for x in queue_sizes) > 0
     finally:
         await connection.close()
+
+
+async def test_job_status_is_the_last_row_written(apgdriver: db.Driver) -> None:
+    """A statement that waits for a row lock writes its row late, with an earlier time."""
+    q = queries.Queries(apgdriver)
+    log = q.qbq.settings.queue_table_log
+    for status, age in (("picked", "1 second"), ("deleted", "2 seconds")):
+        await apgdriver.execute(
+            f"""INSERT INTO {log} (job_id, status, entrypoint, priority, created)
+            VALUES (1, '{status}', 'ep', 0, NOW() - INTERVAL '{age}')"""
+        )
+
+    assert await q.job_status([JobId(1)]) == [(1, "deleted")]
