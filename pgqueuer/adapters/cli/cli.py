@@ -464,8 +464,12 @@ def web(
 
     logconfig.setup_fancy_logger(logconfig.LogLevel.INFO)
     config = app_config(ctx)
+    # An open /events stream never ends, so a graceful shutdown needs a limit.
     uvicorn.run(
-        create_web_app(config.pg_dsn or None, settings=config.settings), host=host, port=port
+        create_web_app(config.pg_dsn or None, settings=config.settings),
+        host=host,
+        port=port,
+        timeout_graceful_shutdown=5,
     )
 
 
