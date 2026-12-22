@@ -1012,7 +1012,8 @@ POSTGREST_GUIDE = Path("docs/integrations/postgrest.md")
 
 async def test_postgrest_guide_payload_reaches_the_worker_as_bytes(apgdriver: db.Driver) -> None:
     """PostgREST reads the JSON body into typed arguments, so bytea takes hex, not base64."""
-    (literal,) = re.findall(r'"payload": ("[^"]+")', POSTGREST_GUIDE.read_text(encoding="utf-8"))
+    guide = POSTGREST_GUIDE.read_text(encoding="utf-8")
+    (literal,) = re.findall(r'"payload": ("[^"]+")', guide)
 
     (row,) = await apgdriver.fetch(
         "SELECT payload FROM json_to_record($1::text::json) AS body(payload bytea)",
