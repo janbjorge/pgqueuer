@@ -12,6 +12,39 @@
 
 ---
 
+## v2.5.0
+
+### Added
+
+- `pgqueuer` exports `DuplicateJobError`. The old import path still works.
+- The agent skill has recipes for a worker, a transactional enqueue, dedupe,
+  retries and tests, and a list of common mistakes.
+
+### Changed
+
+- `enqueue()` raises `TypeError` for a payload of an unsupported type, such as
+  a `dict`. The message tells you to encode it first. Before, psycopg could
+  store a `psycopg.Binary` or a `tuple`. Pass `bytes`, a pydantic model or
+  `None`.
+- `DuplicateJobError` has a message. For an enqueue, it lists the first 10
+  dedupe keys in the call, not only the duplicates, and names
+  `on_conflict='skip'`. Before, it was empty.
+
+### Fixed
+
+- The job log, heartbeat, cancel, `requeue_jobs` and
+  `clear_queue(entrypoint)` statements lock their rows in id order. Before,
+  two of them on the same jobs could deadlock. The median time of the job
+  log, heartbeat and cancel statements is 7-18% higher. A large
+  `clear_queue(entrypoint)` is slower, because it locks all its rows first.
+  A deadlock is still possible with
+  `enqueue(on_conflict="update_priority")`, and in rare cases with the claim
+  of an entrypoint that has a concurrency limit.
+- The docs say that delivery is at-least-once, and that `run()` does not raise
+  when a handler fails. The test examples assert on `job_status()`.
+
+---
+
 ## v2.4.1
 
 ### Changed

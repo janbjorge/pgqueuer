@@ -128,14 +128,23 @@ async def simple_task(schedule: Schedule) -> None:
 ## Testing with resources
 
 ```python
-from pgqueuer import Context, Job, Queries, QueueManager
+from pgqueuer import Context, Job, PgQueuer, QueueExecutionMode
 
-qm = QueueManager(Queries(driver), resources={"flag": "test"})
+async def test_demo() -> None:
+    pq = PgQueuer.in_memory(resources={"flag": "test"})
 
-@qm.entrypoint("demo")
-async def demo(job: Job, ctx: Context) -> None:
-    assert ctx.resources["flag"] == "test"
+    @pq.entrypoint("demo")
+    async def demo(job: Job, ctx: Context) -> None:
+        ctx.resources["seen"] = ctx.resources["flag"]
+
+    [job_id] = await pq.qm.queries.enqueue("demo", None)
+    await pq.qm.run(mode=QueueExecutionMode.drain)
+    assert await pq.qm.queries.job_status([job_id]) == [(job_id, "successful")]
+    assert pq.resources["seen"] == "test"
 ```
+
+Keep each `assert` outside the handler. See
+[Assert on the job status](../reference/in-memory.md#assert-on-the-job-status).
 
 ## Summary
 

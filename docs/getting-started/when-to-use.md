@@ -25,7 +25,7 @@ No configuration flag removes the limits below. They follow from the design.
 | Native synchronous handlers | Handlers must be `async def`. Sync code can enqueue through psycopg, and blocking calls can go through `asyncio.to_thread()`, but the worker is asyncio |
 | Chains, groups, chords, or DAGs | PgQueuer processes independent jobs; it does not persist dependencies between them. Application code can enqueue follow-up work, but nothing resumes a half-finished graph after a crash |
 | Reading a job's return value | Nothing stores what a handler returns. `CompletionWatcher` reports the final status, so results have to go somewhere the caller can read them |
-| Passing typed arguments | Payloads are `bytes`. Encoding and decoding are application code, with no argument signature to validate against |
+| Passing typed arguments | Payloads are stored as `bytes`. [A pydantic model](core-concepts.md#jobs) can encode and validate one, but the handler must decode it, and nothing checks a payload against the handler at enqueue time |
 | Workers in several languages | The queue tables are readable by any PostgreSQL client, but worker registration, retries, cancellation, and tracing are Python APIs |
 | Queue traffic isolated from the primary database | Claims, heartbeats, and logs all consume PostgreSQL resources on the same instance as your application queries |
 | Hard isolation for CPU-heavy or untrusted tasks | Handlers run in the worker process. There is no built-in process pool, so a runaway job affects everything sharing that worker |

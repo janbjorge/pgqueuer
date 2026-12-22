@@ -25,8 +25,8 @@ no performance penalty in the common (non-failure) path.
 
 ### One-shot jobs with manual review
 
-You want each job to run exactly once. If it fails, a human inspects the error and decides
-whether to retry:
+You do not want a failed job to run again automatically. A human inspects the error and
+decides whether to retry:
 
 ```python
 @pgq.entrypoint("process_order", on_failure="hold")

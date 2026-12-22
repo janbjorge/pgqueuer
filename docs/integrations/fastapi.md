@@ -53,6 +53,13 @@ the request. A client could then start any job that your worker runs.
         return Response(status_code=201)
 ```
 
+The port accepts `bytes` or `None` as the payload. To enqueue a pydantic model through it,
+pass `model.model_dump_json().encode()`.
+
+These queries use the pool, so the job does not join a transaction that your route opens.
+To commit the job with your data, use
+[`AsyncpgDriver` on the connection of the transaction](../reference/drivers.md#asyncpgpooldriver).
+
 ## Run the worker
 
 The app only enqueues jobs. A worker dequeues the jobs and runs them. Run the worker as a
@@ -112,3 +119,6 @@ def test_fastapi_example_enqueues_without_postgres() -> None:
     [stat] = asyncio.run(queries.queue_size())
     assert stat.entrypoint == "reset_email_by_user_name"
 ```
+
+The override does not cover a route that builds `Queries` on its own transaction connection.
+Test that route with PostgreSQL.

@@ -19,7 +19,7 @@ In your project directory, run `uvx library-skills` to install the PgQueuer guid
 
 - 💡 **Minimal footprint**: one `pip install`; bring your existing PostgreSQL connection and start enqueueing
 - 🔁 **Transactional enqueue**: commit a job in the same transaction as your data; no dual-write drift
-- ⚛️ **Safe concurrency**: workers claim jobs with `FOR UPDATE SKIP LOCKED` (never double-processed), with per-entrypoint limits and serialized dispatch when you need them
+- ⚛️ **Safe concurrency**: `FOR UPDATE SKIP LOCKED` gives each queued job to one worker, with per-entrypoint limits and serialized dispatch when you need them. Delivery is at-least-once: a job [can run again](docs/guides/reliability.md) if its worker dies
 - 🚀 **Instant dispatch**: `LISTEN/NOTIFY` wakes workers the moment a job lands (with a polling fallback)
 - ⏰ **Scheduling & deferral**: cron-style recurring tasks and `execute_after`, no separate scheduler process
 - 📊 **Observability**: completion tracking, Prometheus metrics, tracing (Logfire/Sentry), and a live dashboard
@@ -125,8 +125,10 @@ async def main() -> None:
     async def send_email(job: Job) -> None:
         print(f"Sending: {job.payload!r}")
 
-    await pq.qm.queries.enqueue(["send_email"], [b"alice"], [0])
+    [job_id] = await pq.qm.queries.enqueue("send_email", b"alice")
     await pq.qm.run(mode=QueueExecutionMode.drain)
+    # run() does not raise when a handler fails. The job status shows the result.
+    assert await pq.qm.queries.job_status([job_id]) == [(job_id, "successful")]
 
 asyncio.run(main())
 ```

@@ -47,10 +47,18 @@ async def main():
         mode=QueueExecutionMode.drain,
         max_concurrent_tasks=100,
     )
-    print("All jobs processed!")
+    statuses = await pq.qm.queries.job_status(job_ids)
+    assert statuses == [(job_id, "successful") for job_id in job_ids]
 
 asyncio.run(main())
 ```
+
+## Assert on the job status
+
+A handler that raises does not make `run()` raise. PgQueuer logs the error and records the
+job as `exception`, or as `failed` with `on_failure="hold"`. A failed `assert` inside a handler
+has the same result, so the test still passes. Record what the handler did, then assert on
+that record and on `job_status()` after `run()` returns.
 
 ## When to use the in-memory adapter
 

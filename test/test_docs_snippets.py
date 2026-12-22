@@ -1,4 +1,4 @@
-"""Python blocks in the docs parse, and their pgqueuer imports resolve."""
+"""Python blocks in the docs and the agent skill parse, and their pgqueuer imports resolve."""
 
 from __future__ import annotations
 
@@ -25,7 +25,12 @@ def resolves(module: str, name: str | None = None) -> bool:
 
 
 @pytest.mark.parametrize(
-    "page", ["README.md", *sorted(str(path) for path in Path("docs").rglob("*.md"))]
+    "page",
+    [
+        "README.md",
+        "pgqueuer/.agents/skills/pgqueuer/SKILL.md",
+        *sorted(str(path) for path in Path("docs").rglob("*.md")),
+    ],
 )
 def test_docs_python_blocks_parse_and_import(page: str) -> None:
     # Opt-out: the "Before" blocks in the upgrade guide show removed names on purpose.
