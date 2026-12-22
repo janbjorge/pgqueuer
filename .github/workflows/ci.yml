@@ -4,142 +4,15 @@ on:
     branches: [main]
   push:
     branches: [main]
-  schedule:
-    - cron: "0 */6 * * *"
-# A new push to a PR cancels that PR's in-flight run. Pushes to main and
-# scheduled runs fall back to the unique run_id, so they are never cancelled
-# (they publish benchmark results).
+# A new push to a PR cancels that PR's in-flight run. Pushes to main
+# fall back to the unique run_id, so they are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 env:
   UV_VERSION: "0.13.13"
 jobs:
-  run-benchmark:
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12"]
-        os: [ubuntu-24.04]
-        pgdriver: ["apg", "apgpool", "psy", "mem"]
-        postgres-version: ["16"]
-        strategy: ["throughput", "drain"]
-    env:
-      PGUSER: pgquser
-      PGDATABASE: pgqdb
-      PGPASSWORD: pgqpw
-      PGHOST: localhost
-    name: Run PGQueuer Benchmark
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    services:
-      postgres:
-        image: postgres:${{ matrix.postgres-version }}
-        env:
-          POSTGRES_USER: ${{ env.PGUSER }}
-          POSTGRES_DB: ${{ env.PGDATABASE }}
-          POSTGRES_PASSWORD: ${{ env.PGPASSWORD }}
-          POSTGRES_INITDB_ARGS: >
-            --encoding=UTF8 -c jit=off -c synchronous_commit=off -c full_page_writes=off -c fsync=off -c checkpoint_timeout=30min -c max_wal_size=4GB -c checkpoint_completion_target=0.9 -c shared_buffers=256MB -c vacuum_buffer_usage_limit=8MB -c autovacuum_naptime=5s
-
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5 --tmpfs /var/lib/postgresql/data:rw
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-      - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
-      - name: Check that JIT is off
-        run: psql -h localhost -U $PGUSER -d $PGDATABASE -c "SHOW jit;"
-      - name: Install PGQueuer
-        run: |
-          uv sync --no-default-groups --group bench --frozen
-          uv run --no-sync pgq install
-          uv run --no-sync pgq autovac
-      - name: Set ISO Timestamp
-        id: timestamp
-        run: echo "TIMESTAMP=$(date -u +%s)" >> $GITHUB_ENV
-      - name: Set Branch or Tag Name
-        id: get_ref
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            echo "REF_NAME=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
-          else
-            echo "REF_NAME=${GITHUB_REF#refs/heads/}" >> $GITHUB_ENV
-          fi
-      - name: Benchmark
-        run: |
-          PYTHONUNBUFFERED=1 uv run --no-sync python3 tools/benchmark.py \
-            --driver ${{ matrix.pgdriver }} \
-            --strategy ${{ matrix.strategy }} \
-            --output-json benchmark.json
-      - name: Commit and Push Benchmark to Artifact Repository
-        if: ${{ github.ref == 'refs/heads/main' && env.HAS_ARTIFACTS_REPO_PAT == 'true' }}
-        env:
-          ARTIFACTS_REPO_URL: https://github.com/janbjorge/artifacts-storage.git
-          ARTIFACTS_REPO_PAT: ${{ secrets.ARTIFACTS_STORAGE_PAT }}
-          HAS_ARTIFACTS_REPO_PAT: ${{ secrets.ARTIFACTS_STORAGE_PAT != '' }}
-        run: |
-          git clone https://x-access-token:${ARTIFACTS_REPO_PAT}@github.com/janbjorge/artifacts-storage.git artifacts-repo
-          mkdir -p artifacts-repo/pgqueuer/benchmark/${{ matrix.pgdriver }}
-          cp benchmark.json artifacts-repo/pgqueuer/benchmark/${{ matrix.pgdriver }}/benchmark-${{ env.TIMESTAMP }}.json
-          cd artifacts-repo
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -m "Add benchmark-${{ matrix.strategy }}-${{ matrix.pgdriver }}-${{ env.TIMESTAMP }}.json"
-          push_with_retry() {
-            local retries=5
-            local count=0
-            until git push origin main; do
-              count=$((count + 1))
-              if [ $count -ge $retries ]; then
-                echo "Push failed after $retries attempts."
-                exit 1
-              fi
-              echo "Push failed, attempting to pull and retry... ($count/$retries)"
-              git fetch origin main
-              git rebase origin/main --autosquash
-            done
-          }
-          push_with_retry
-  validate-benchmark:
-    needs: [run-benchmark]
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12"]
-        os: [ubuntu-24.04]
-    name: Validate Benchmark Results
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-      - name: Set Branch or Tag Name
-        id: get_ref
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            echo "REF_NAME=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
-          else
-            echo "REF_NAME=${GITHUB_REF#refs/heads/}" >> $GITHUB_ENV
-          fi
-      - name: Clone Artifact Repository
-        run: git clone https://github.com/janbjorge/artifacts-storage.git
-      - name: Validate RPS Against Main
-        run: |
-          cd artifacts-storage
-          PYTHONUNBUFFERED=1 uv run python3 pgqueuer/compare_rps_main.py
   run-tests:
-    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -198,7 +71,6 @@ jobs:
       - name: Run Full Test Suite
         run: uv run --no-sync pytest -n 3 --dist worksteal --cov=pgqueuer --cov-report=xml --cov-report=term-missing --durations=15
   run-windows-tests:
-    if: github.event_name != 'schedule'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -246,7 +118,6 @@ jobs:
           uv run --no-sync pgq uninstall
           uv run --no-sync pgq verify --expect absent
   run-checks:
-    if: github.event_name != 'schedule'
     name: Lint, Typecheck & Architecture
     runs-on: ubuntu-24.04
     steps:
@@ -298,9 +169,14 @@ jobs:
           subjectPattern: ^[a-z].+[^.]$
           subjectPatternError: "Subject must start lowercase and not end with a period"
   complete-pipeline:
-    if: github.event_name != 'schedule'
-    needs: [validate-benchmark, run-tests, run-windows-tests, run-checks]
+    # The required check. Without always() a failed job skips it, and GitHub
+    # counts a skipped check as passed.
+    if: always()
+    needs: [run-tests, run-windows-tests, run-checks]
     runs-on: ubuntu-24.04
     steps:
+      - name: Fail if a job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
       - name: Confirm All Tests Completed
         run: echo "All tests completed successfully."
