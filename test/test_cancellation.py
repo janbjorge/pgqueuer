@@ -185,18 +185,17 @@ async def test_cancel_sticks_when_a_claim_commits_during_it(
     q = Queries(apgdriver)
     await q.enqueue(["ep"], [None], [0])
     async with connect_asyncpg(dsn=dsn) as other:
-        await other.execute("BEGIN")
-        (job,) = await Queries(db.AsyncpgDriver(other)).dequeue(
-            1,
-            {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
-            QueueManagerId(uuid.uuid4()),
-            None,
-            timedelta(seconds=30),
-        )
-        cancel = asyncio.create_task(q.mark_job_as_cancelled([job.id]))
-        await asyncio.sleep(0.5)
-        assert not cancel.done()
-        await other.execute("COMMIT")
+        async with other.transaction():
+            (job,) = await Queries(db.AsyncpgDriver(other)).dequeue(
+                1,
+                {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+                QueueManagerId(uuid.uuid4()),
+                None,
+                timedelta(seconds=30),
+            )
+            cancel = asyncio.create_task(q.mark_job_as_cancelled([job.id]))
+            await asyncio.sleep(0.5)
+            assert not cancel.done()
         await cancel
 
     rows = await apgdriver.fetch("SELECT cancel_requested FROM pgqueuer")
