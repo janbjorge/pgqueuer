@@ -360,9 +360,14 @@ class QueryQueueBuilder:
         """
 
     def build_delete_from_queue_query(self) -> str:
-        return f"""WITH deleted AS (
-            DELETE FROM {self.qualified.queue_table}
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
             WHERE entrypoint = ANY($1)
+            ORDER BY id
+            FOR UPDATE
+        ), deleted AS (
+            DELETE FROM {self.qualified.queue_table}
+            WHERE id IN (SELECT id FROM locked)
             RETURNING id, entrypoint, priority
         )
         INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority)
@@ -388,9 +393,17 @@ class QueryQueueBuilder:
     def build_request_cancel_query(self) -> str:
         # Its own statement with no status predicate: a claim or a retry that holds the
         # row lock cannot make it miss the row. READ COMMITTED rereads the newest version.
-        return f"""UPDATE {self.qualified.queue_table}
+        # The cancel, heartbeat, job log, requeue and clear statements lock their rows in id
+        # order. Without one common order, two of them on the same rows can deadlock.
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[])
+            ORDER BY id
+            FOR UPDATE
+        )
+        UPDATE {self.qualified.queue_table}
         SET cancel_requested = NOW()
-        WHERE id = ANY($1::bigint[])"""
+        WHERE id IN (SELECT id FROM locked)"""
 
     def build_log_job_query(self) -> str:
         # Owner check is re-read under READ COMMITTED. A NULL owner (admin cancel) removes
@@ -401,23 +414,29 @@ class QueryQueueBuilder:
                 UNNEST($2::{self.qualified.queue_status_type}[]) AS status,
                 UNNEST($3::JSONB[])                             AS traceback,
                 UNNEST($4::uuid[])                              AS queue_manager_id
+        ), locked AS (
+            SELECT q.id, js.status
+            FROM {self.qualified.queue_table} q
+            JOIN job_status js ON js.id = q.id
+            WHERE q.queue_manager_id = js.queue_manager_id
+                OR (
+                    js.queue_manager_id IS NULL
+                    AND (js.status = 'failed' OR q.status <> 'picked')
+                )
+            ORDER BY q.id
+            FOR UPDATE OF q
         ), deleted AS (
             DELETE FROM {self.qualified.queue_table} q
-            USING job_status js
-            WHERE q.id = js.id
-                AND js.status != 'failed'
-                AND (
-                    q.queue_manager_id = js.queue_manager_id
-                    OR (js.queue_manager_id IS NULL AND q.status <> 'picked')
-                )
+            USING locked
+            WHERE q.id = locked.id
+                AND locked.status != 'failed'
             RETURNING q.id, q.entrypoint, q.priority
         ), held AS (
             UPDATE {self.qualified.queue_table} q
             SET status = 'failed', updated = NOW(), queue_manager_id = NULL
-            FROM job_status js
-            WHERE q.id = js.id
-                AND js.status = 'failed'
-                AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
+            FROM locked
+            WHERE q.id = locked.id
+                AND locked.status = 'failed'
             RETURNING q.id, q.entrypoint, q.priority
         ), all_resolved AS (
             SELECT id, entrypoint, priority FROM deleted
@@ -469,11 +488,17 @@ class QueryQueueBuilder:
         )
 
     def build_update_heartbeat_query(self) -> str:
-        return f"""UPDATE {self.qualified.queue_table}
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[])
+              AND status = 'picked'
+              AND ($2::uuid IS NULL OR queue_manager_id = $2::uuid)
+            ORDER BY id
+            FOR UPDATE
+        )
+        UPDATE {self.qualified.queue_table}
         SET heartbeat = NOW()
-        WHERE id = ANY($1::bigint[])
-          AND status = 'picked'
-          AND ($2::uuid IS NULL OR queue_manager_id = $2::uuid)
+        WHERE id IN (SELECT id FROM locked)
         """
 
     def build_truncate_log_query(self) -> str:
@@ -553,11 +578,16 @@ class QueryQueueBuilder:
         """  # noqa: E501
 
     def build_requeue_jobs_query(self) -> str:
-        return f"""WITH requeued AS (
+        return f"""WITH locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE id = ANY($1::bigint[]) AND status = 'failed'
+            ORDER BY id
+            FOR UPDATE
+        ), requeued AS (
             UPDATE {self.qualified.queue_table}
             SET status = 'queued', execute_after = NOW(), updated = NOW(),
                 attempts = 0, queue_manager_id = NULL, cancel_requested = NULL
-            WHERE id = ANY($1::bigint[]) AND status = 'failed'
+            WHERE id IN (SELECT id FROM locked)
             RETURNING id, entrypoint, priority
         )
         INSERT INTO {self.qualified.queue_table_log} (job_id, status, entrypoint, priority)
