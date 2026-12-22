@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
@@ -436,6 +437,10 @@ class TestRenderPayload:
         assert rendered.kind == "binary"
         assert "bytes total" in rendered.text
 
+    @pytest.mark.parametrize("payload", (b"9" * 5000, b"[" * 100_000))
+    def test_json_python_cannot_load_is_text(self, payload: bytes) -> None:
+        assert render_payload(payload).kind == "text"
+
 
 class TestSparklineSvg:
     def test_empty_values(self) -> None:
@@ -602,6 +607,38 @@ class TestGotoJob:
     async def test_jump_box_in_header(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/")
         assert 'action="http://testserver/jobs/goto"' in response.text
+
+
+class TestBadInput:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/jobs?page=999999999999999999999",
+            "/partials/jobs?page=999999999999999999999",
+            "/jobs/99999999999999999999",
+            "/workers?stale_after=999999999999999",
+            "/partials/workers?stale_after=999999999999999",
+            "/jobs?entrypoint=%00",
+        ],
+    )
+    async def test_get_is_rejected(self, client: httpx.AsyncClient, url: str) -> None:
+        assert (await client.get(url)).status_code == 422
+
+    @pytest.mark.parametrize("raw", ["abc", "99999999999999999999"])
+    async def test_requeue_id_is_rejected(self, client: httpx.AsyncClient, raw: str) -> None:
+        response = await client.post("/jobs/requeue", data={"ids": raw})
+        assert response.status_code == 422
+
+    async def test_cancel_id_is_rejected(self, client: httpx.AsyncClient) -> None:
+        response = await client.post("/jobs/99999999999999999999/cancel")
+        assert response.status_code == 422
+
+
+def test_router_builds_without_python_multipart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fastapi extra has no python-multipart, and the router must still build."""
+    monkeypatch.setitem(sys.modules, "python_multipart", None)
+    monkeypatch.setitem(sys.modules, "multipart", None)
+    create_web_router()
 
 
 class TestFailuresSelectAll:

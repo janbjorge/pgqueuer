@@ -228,6 +228,11 @@ def test_cli_schedules_json(dsn: str, pgdriver: db.SyncDriver) -> None:
     assert (schedule["entrypoint"], schedule["expression"]) == ("tick", "* * * * *")
 
 
+def test_cli_schedules_remove_takes_a_superscript_as_a_name(dsn: str) -> None:
+    result = CliRunner().invoke(create_app(), ["schedules", "-r", "²"], env=env_from_dsn(dsn))
+    assert result.exit_code == 0, result.output
+
+
 def test_cli_dashboard_json_prints_statistics_once(dsn: str, pgdriver: db.SyncDriver) -> None:
     env = env_from_dsn(dsn)
     queries.SyncQueries(pgdriver).enqueue("ep", None)

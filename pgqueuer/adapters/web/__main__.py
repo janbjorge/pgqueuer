@@ -16,6 +16,8 @@ def main() -> None:
         create_web_app(),
         host=os.environ.get("PGQUEUER_WEB_HOST", "127.0.0.1"),
         port=int(os.environ.get("PGQUEUER_WEB_PORT", "8080")),
+        # An open /events stream never ends, so a graceful shutdown needs a limit.
+        timeout_graceful_shutdown=5,
     )
 
 
