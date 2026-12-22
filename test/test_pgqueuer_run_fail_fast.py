@@ -1,9 +1,11 @@
 import asyncio
 import logging
+from datetime import timedelta
 
 import pytest
 
 from pgqueuer.applications import PgQueuer
+from pgqueuer.models import Job
 
 
 async def test_pgqueuer_run_propagates_scheduler_failure(caplog: pytest.LogCaptureFixture) -> None:
@@ -108,3 +110,44 @@ async def test_pgqueuer_run_cancelled_externally() -> None:
         await task
 
     assert pgq.shutdown.is_set()
+
+
+async def test_second_failure_does_not_cancel_a_draining_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled job is logged 'canceled' and deleted, so a drain must finish."""
+    pgq = PgQueuer.in_memory()
+    queries = pgq.qm.queries
+    started, release = asyncio.Event(), asyncio.Event()
+    finished: list[bool] = []
+
+    @pgq.entrypoint("long")
+    async def long(job: Job) -> None:
+        started.set()
+        await release.wait()
+        finished.append(True)
+
+    failures: list[int] = []
+
+    async def queue_fails(*_args: object, **_kwargs: object) -> None:
+        failures.append(1)
+        raise ConnectionError("db blip")
+
+    async def scheduler_fails() -> None:
+        while len(failures) < 3:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)  # the queue manager now drains
+        asyncio.get_running_loop().call_later(0.1, release.set)
+        raise RuntimeError("scheduler failure")
+
+    pgq.sm.run = scheduler_fails
+    await queries.enqueue("long", None)
+    run = asyncio.create_task(pgq.run(dequeue_timeout=timedelta(seconds=0.05)))
+    await started.wait()
+    monkeypatch.setattr(queries, "dequeue", queue_fails)
+
+    with pytest.raises(RuntimeError, match="scheduler failure"):
+        async with asyncio.timeout(10):
+            await run
+
+    assert finished == [True]
