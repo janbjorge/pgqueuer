@@ -70,6 +70,12 @@ class QueueManager:
         default_factory=dict,
     )
 
+    # Cancels with no running job, kept from one poll to the next.
+    unmatched_cancels: set[types.JobId] = dataclasses.field(
+        init=False,
+        default_factory=set,
+    )
+
     # Incremented once per dispatched job; the periodic log-aggregation task
     # only calls the database when this is nonzero, so an idle worker never
     # round-trips an aggregation query for nothing.
@@ -113,6 +119,9 @@ class QueueManager:
         for jid in job_ids:
             if ctx := self.job_context.get(jid):
                 ctx.cancellation.cancel()
+            else:
+                # The job can be claimed by a dequeue whose reply is not here yet.
+                self.unmatched_cancels.add(jid)
 
     async def listener_healthy(
         self,
@@ -500,6 +509,7 @@ class QueueManager:
 
             async def poll() -> timedelta:
                 """Start the jobs that are ready. Return the wait before the next poll."""
+                self.unmatched_cancels.clear()
                 async for job in self.fetch_jobs(
                     batch_size, max_concurrent_tasks, heartbeat_timeout
                 ):
@@ -511,7 +521,7 @@ class QueueManager:
                         resources=self.resources,
                     )
                     # A cancel that found the job picked is kept in its row (ADR-0029).
-                    if job.cancel_requested is not None:
+                    if job.cancel_requested is not None or job.id in self.unmatched_cancels:
                         context.cancellation.cancel()
                     self.job_context[job.id] = context
                     task = asyncio.create_task(self._dispatch(job, jbuff, hbuff, heartbeat_timeout))

@@ -1,15 +1,19 @@
 import asyncio
+import uuid
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from pgqueuer import db
+from pgqueuer.adapters.connections import connect_asyncpg
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.errors import RetryRequested
 from pgqueuer.models import AnyEvent, CancellationEvent, Job
+from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
-from pgqueuer.types import JobId, QueueExecutionMode
+from pgqueuer.types import JobId, QueueEntrypoint, QueueExecutionMode, QueueManagerId
 
 
 @pytest.mark.parametrize("N", (1, 4, 32, 100))
@@ -171,3 +175,55 @@ async def test_cancel_does_not_notify_when_the_update_fails() -> None:
         await Queries(driver).mark_job_as_cancelled([JobId(1)])
 
     assert notified == []
+
+
+async def test_cancel_sticks_when_a_claim_commits_during_it(
+    apgdriver: db.Driver,
+    dsn: str,
+) -> None:
+    """A cancel that waits for a claim's row lock still marks the claimed row."""
+    q = Queries(apgdriver)
+    await q.enqueue(["ep"], [None], [0])
+    async with connect_asyncpg(dsn=dsn) as other:
+        async with other.transaction():
+            (job,) = await Queries(db.AsyncpgDriver(other)).dequeue(
+                1,
+                {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+                QueueManagerId(uuid.uuid4()),
+                None,
+                timedelta(seconds=30),
+            )
+            cancel = asyncio.create_task(q.mark_job_as_cancelled([job.id]))
+            await asyncio.sleep(0.5)
+            assert not cancel.done()
+        await cancel
+
+    rows = await apgdriver.fetch("SELECT cancel_requested FROM pgqueuer")
+    assert rows[0]["cancel_requested"] is not None
+
+
+async def test_cancel_notified_before_the_job_is_registered(
+    queries: InMemoryQueries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    qm = QueueManager(queries)
+    cancelled: list[bool] = []
+    claim = queries.dequeue
+
+    async def cancel_before_the_reply(*args: Any, **kwargs: Any) -> list[Job]:
+        jobs = await claim(*args, **kwargs)
+        if jobs:
+            await queries.mark_job_as_cancelled([job.id for job in jobs])
+            await asyncio.sleep(0.05)
+        return jobs
+
+    monkeypatch.setattr(queries, "dequeue", cancel_before_the_reply)
+
+    @qm.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        cancelled.append(qm.get_context(job.id).cancellation.cancel_called)
+
+    await queries.enqueue(["ep"], [None], [0])
+    async with asyncio.timeout(5):
+        await qm.run(mode=QueueExecutionMode.drain)
+
+    assert cancelled in ([], [True])
