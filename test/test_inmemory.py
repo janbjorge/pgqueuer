@@ -1105,3 +1105,11 @@ async def test_terminal_log_has_the_priority_of_the_row(queries: InMemoryQueries
 async def test_browse_queue_treats_an_empty_filter_as_none(queries: InMemoryQueries) -> None:
     await queries.enqueue("ep", b"x")
     assert len(await queries.browse_queue(statuses=[], entrypoints=[])) == 1
+
+
+async def test_failed_batch_enqueue_adds_no_job(queries: InMemoryQueries) -> None:
+    with pytest.raises(OverflowError):
+        await queries.enqueue(
+            ["ep", "ep"], [None, None], [0, 0], execute_after=[None, timedelta.max]
+        )
+    assert not queries.job_table.rows
