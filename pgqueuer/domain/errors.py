@@ -20,7 +20,7 @@ class RetryRequested(RetryException):
     with status 'queued', a bumped execute_after, and incremented attempts.
 
     Attributes:
-        delay: Time to wait before the next attempt.
+        delay: Time to wait before the next attempt, kept between zero and 100 years.
         reason: Optional human-readable explanation for the retry.
     """
 
@@ -30,8 +30,9 @@ class RetryRequested(RetryException):
         reason: str | None = None,
     ) -> None:
         super().__init__(reason or "Retry requested")
-        self.delay = delay
-        self.reason = reason
+        # The worker repeats a failed retry write, so a value that no write accepts never ends.
+        self.delay = min(max(delay, timedelta(0)), timedelta(days=36500))
+        self.reason = None if reason is None else str(reason)
 
 
 def retry_request(exc: BaseException) -> RetryRequested | None:

@@ -337,6 +337,14 @@ def safe_str(exc: BaseException) -> str:
         return "<exception str() failed>"
 
 
+def safe_traceback(exc: BaseException) -> str:
+    """Return the formatted traceback, or only its frames when *exc* cannot be formatted."""
+    try:
+        return "".join(traceback.format_exception(exc))
+    except Exception:  # noqa: BLE001
+        return "".join(traceback.format_tb(exc.__traceback__)) + "<exception format failed>"
+
+
 class TracebackRecord(BaseModel):
     job_id: JobId
     timestamp: datetime
@@ -376,6 +384,6 @@ class TracebackRecord(BaseModel):
             timestamp=utc_now(),
             exception_type=exc.__class__.__name__,
             exception_message=safe_str(exc),
-            traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+            traceback=safe_traceback(exc),
             additional_context=additional_context,
         )
