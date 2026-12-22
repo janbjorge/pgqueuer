@@ -385,9 +385,16 @@ class QueryQueueBuilder:
     ORDER BY count, entrypoint, priority, status
     """
 
+    def build_request_cancel_query(self) -> str:
+        # Its own statement with no status predicate: a claim or a retry that holds the
+        # row lock cannot make it miss the row. READ COMMITTED rereads the newest version.
+        return f"""UPDATE {self.qualified.queue_table}
+        SET cancel_requested = NOW()
+        WHERE id = ANY($1::bigint[])"""
+
     def build_log_job_query(self) -> str:
         # Owner check is re-read under READ COMMITTED. A NULL owner (admin cancel) removes
-        # queued and failed rows only; a picked row stays for its worker and gets cancel_requested.
+        # queued and failed rows only; a picked row stays for its worker.
         return f"""WITH job_status AS (
             SELECT
                 UNNEST($1::bigint[])                            AS id,
@@ -412,14 +419,6 @@ class QueryQueueBuilder:
                 AND js.status = 'failed'
                 AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
             RETURNING q.id, q.entrypoint, q.priority
-        ), requested AS (
-            UPDATE {self.qualified.queue_table} job
-            SET cancel_requested = NOW()
-            FROM job_status
-            WHERE job.id = job_status.id
-                AND job_status.queue_manager_id IS NULL
-                AND job_status.status = 'canceled'
-                AND job.status = 'picked'
         ), all_resolved AS (
             SELECT id, entrypoint, priority FROM deleted
             UNION ALL

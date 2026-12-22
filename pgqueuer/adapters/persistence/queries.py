@@ -480,6 +480,7 @@ class Queries:
         """
         # The log query writes one row per input id, so each id must occur once.
         unique_ids = list(dict.fromkeys(ids))
+        await self.driver.execute(self.qbq.build_request_cancel_query(), unique_ids)
         await self.driver.execute(
             self.qbq.build_log_job_query(),
             unique_ids,
