@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import functools
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
@@ -198,9 +197,16 @@ class OpenTelemetryTracing(TracingProtocol):
                     )
                     # error.type is Conditionally Required when the operation fails.
                     span.set_attribute("error.type", type(exc).__qualname__)
-                    # The SDK calls str(exc); its failure must not replace the job's exception.
-                    with contextlib.suppress(Exception):
+                    try:
                         span.record_exception(exc)
+                    except Exception:  # noqa: BLE001 - the SDK calls str(exc) unguarded
+                        span.add_event(
+                            "exception",
+                            {
+                                "exception.type": type(exc).__qualname__,
+                                "exception.message": safe_str(exc),
+                            },
+                        )
                     raise
         finally:
             opentelemetry.context.detach(token)
