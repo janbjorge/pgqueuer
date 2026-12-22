@@ -44,7 +44,7 @@ That gives you:
 
 PgQueuer builds on standard PostgreSQL primitives to deliver jobs safely and fast:
 
-- **`FOR UPDATE SKIP LOCKED`**: workers claim jobs atomically; a job is never handed to two workers
+- **`FOR UPDATE SKIP LOCKED`**: workers claim jobs atomically; two workers cannot claim the same queued job
 - **`LISTEN/NOTIFY`**: a trigger on the queue table fires `pg_notify()` on every insert, waking workers instantly
 - **ACID transactions**: jobs are enqueued and processed with the same guarantees as your application data
 - **Row-level locking**: multiple workers scale horizontally against a single database

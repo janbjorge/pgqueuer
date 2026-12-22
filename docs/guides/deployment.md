@@ -60,7 +60,7 @@ concurrently via asyncio.
 ## Horizontal scaling
 
 Run multiple worker processes against the same PostgreSQL database. PgQueuer uses
-`FOR UPDATE SKIP LOCKED` in every dequeue query, so workers never claim the same job:
+`FOR UPDATE SKIP LOCKED` in every dequeue query, so two workers cannot claim the same queued job:
 
 ```
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐

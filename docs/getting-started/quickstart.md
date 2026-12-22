@@ -97,9 +97,13 @@ Create a file called `myapp.py`. PgQueuer uses a factory pattern: you write an
         async def say_hello(job: Job) -> None:
             print(f"Processing: {job.payload}")
 
-        await pq.qm.queries.enqueue(["say_hello"], [b"hello"], [0])
+        [job_id] = await pq.qm.queries.enqueue("say_hello", b"hello")
         await pq.qm.run(mode=QueueExecutionMode.drain)
+        assert await pq.qm.queries.job_status([job_id]) == [(job_id, "successful")]
     ```
+
+    `run()` does not raise when a handler fails, so the test
+    [asserts on the job status](../reference/in-memory.md#assert-on-the-job-status).
 
 !!! note
     psycopg connections **must** use `autocommit=True`. PgQueuer relies on
