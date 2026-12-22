@@ -471,7 +471,7 @@ class JobTable:
 
     def retry(self, job: models.Job, delay: timedelta, now: datetime) -> JobRow | None:
         row = self.rows.get(int(job.id))
-        if row is None or not self.owned_by(job):
+        if row is None or not self.owned_by(job) or row.attempts != job.attempts:
             return None
         self.release(row)
         row.status = "queued"

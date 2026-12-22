@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -13,6 +14,7 @@ import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
+from pgqueuer.core import tm
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.models import Job
@@ -350,3 +352,75 @@ async def test_in_memory_stale_worker_heartbeat_does_not_refresh_taken_over_job(
 
         recovered = await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
         assert [j.id for j in recovered] == [job_id]
+
+
+async def dequeue_ep(
+    queries: QueueRepositoryPort,
+    queue_manager_id: QueueManagerId,
+    budget: int | None = None,
+    heartbeat_timeout: timedelta = timedelta(seconds=30),
+) -> list[Job]:
+    return await queries.dequeue(
+        batch_size=1,
+        entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=0)},
+        queue_manager_id=queue_manager_id,
+        global_concurrency_limit=budget,
+        heartbeat_timeout=heartbeat_timeout,
+    )
+
+
+@pytest.mark.parametrize("backend", ("postgres", "inmemory"))
+async def test_own_stale_job_does_not_fill_the_worker_budget(
+    backend: str, apgdriver: AsyncpgDriver, queries: InMemoryQueries
+) -> None:
+    """A claim whose response was lost stays picked; its worker must get it again."""
+    repository = Queries(apgdriver) if backend == "postgres" else queries
+    worker = QueueManagerId(uuid.uuid4())
+    await repository.enqueue(["ep"], [None], [0])
+    (lost,) = await dequeue_ep(repository, worker, budget=1)
+    await asyncio.sleep(0.2)
+    again = await dequeue_ep(repository, worker, budget=1, heartbeat_timeout=timedelta(seconds=0.1))
+    assert [job.id for job in again] == [lost.id]
+
+
+@pytest.mark.parametrize("backend", ("postgres", "inmemory"))
+async def test_resent_retry_leaves_the_next_attempt_running(
+    backend: str, apgdriver: AsyncpgDriver, queries: InMemoryQueries
+) -> None:
+    repository = Queries(apgdriver) if backend == "postgres" else queries
+    worker = QueueManagerId(uuid.uuid4())
+    await repository.enqueue(["ep"], [None], [0])
+    (first,) = await dequeue_ep(repository, worker)
+    await repository.retry_job(first, timedelta(0), None)
+    await dequeue_ep(repository, worker)
+    await repository.retry_job(first, timedelta(0), None)
+    assert [(s.status, s.count) for s in await repository.queue_size()] == [("picked", 1)]
+
+
+async def test_late_heartbeats_do_not_lift_the_worker_limit(queries: InMemoryQueries) -> None:
+    """Running jobs with a late heartbeat still count against max_concurrent_tasks."""
+    qm = QueueManager(queries)
+    started: list[bytes | None] = []
+    release = asyncio.Event()
+
+    @qm.entrypoint("ep")
+    async def handler(job: Job) -> None:
+        started.append(job.payload)
+        if job.payload == b"block":
+            await queries.enqueue(["ep"] * 4, [b"next"] * 4, [10] * 4)
+            time.sleep(0.6)  # noqa: ASYNC251 - stalls the loop past heartbeat_timeout
+        await release.wait()
+
+    await queries.enqueue(["ep"] * 2, [b"first", b"block"], [0] * 2)
+    worker = qm.run(
+        batch_size=2,
+        max_concurrent_tasks=2,
+        heartbeat_timeout=timedelta(seconds=0.4),
+        dequeue_timeout=timedelta(seconds=0.05),
+    )
+    async with tm.cancel_on_exit(asyncio.create_task(worker)) as run:
+        await asyncio.sleep(1.2)
+        assert len(started) == 2
+        release.set()
+        qm.shutdown.set()
+        await run

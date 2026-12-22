@@ -216,11 +216,14 @@ class InMemoryQueries:
 
         now = utc_now()
         picked = self.job_table.picked_counts(queue_manager_id, entrypoints)
-        if global_concurrency_limit is not None and picked.total >= global_concurrency_limit:
-            return []
         remaining = batch_size
         if global_concurrency_limit is not None:
-            remaining = min(remaining, global_concurrency_limit - picked.total)
+            # As in SQL: a row of this worker with an expired heartbeat does not count.
+            stale = self.job_table.stale_picks(entrypoints, heartbeat_timeout, now)
+            live = picked.total - sum(row.queue_manager_id == queue_manager_id for row in stale)
+            if live >= global_concurrency_limit:
+                return []
+            remaining = min(remaining, global_concurrency_limit - live)
         selected = self.job_table.take(
             entrypoints,
             picked.per_entrypoint,

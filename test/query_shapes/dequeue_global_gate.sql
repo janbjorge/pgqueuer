@@ -12,6 +12,7 @@ worker_load AS (
     FROM pgqueuer
     WHERE queue_manager_id = $2
       AND entrypoint = ANY($1)
+      AND heartbeat >= NOW() - $3::interval
 ),
 
 -- New queued jobs; LATERAL hits the (entrypoint, priority, execute_after, id) index.
