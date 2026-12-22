@@ -207,7 +207,7 @@ class LogBook:
     def history(self, job_id: int, limit: int) -> list[models.Log]:
         entries = [entry for entry in self.rows if entry.job_id == job_id]
         entries.sort(key=lambda entry: (entry.created, entry.id))
-        return [entry.to_model() for entry in entries[:limit]]
+        return [entry.to_model() for entry in entries[max(len(entries) - limit, 0) :]]
 
     def duration_percentiles(self, last: timedelta) -> list[models.JobDurationStats]:
         cutoff = utc_now() - last

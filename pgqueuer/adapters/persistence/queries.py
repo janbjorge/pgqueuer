@@ -897,7 +897,7 @@ class Queries:
         id: types.JobId,
         limit: int = 100,
     ) -> list[models.Log]:
-        """State transitions of one job, oldest first."""
+        """The last *limit* state transitions of one job, oldest first."""
         return [
             models.Log.model_validate(row)
             for row in await self.driver.fetch(

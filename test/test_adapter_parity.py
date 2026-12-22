@@ -566,3 +566,15 @@ async def test_throughput_timeseries_unaligned_bucket_matches(
     memory_rows, postgres_rows = await run(memory), await run(postgres)
     assert memory_rows == postgres_rows
     assert sum(count for _, count in postgres_rows) == sum(count for _, count in bucket_rows())
+
+
+async def test_job_log_history_limit_keeps_the_last_entries(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> list[str]:
+        job_id = as_id(await q.enqueue("ep", None))
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        await q.log_jobs([(job, "exception", None)])
+        return [entry.status for entry in await q.job_log_history(job_id, limit=2)]
+
+    assert await run(memory) == await run(postgres) == ["picked", "exception"]
