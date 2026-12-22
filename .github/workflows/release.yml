@@ -1,26 +1,61 @@
 name: Publish Python distribution to PyPI
 on:
   release:
-    types: [created]
+    types: [published]
+permissions: {}
 jobs:
+  build:
+    name: Build and check the distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # Includes the wait for CI
+    permissions:
+      contents: read
+      # Read the CI result of the released commit
+      actions: read
+      checks: read
+    steps:
+      # Waits for a run in progress. Fails if there is no run, or if it is not green.
+      - name: Require green CI on main for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_id=$(gh run list --workflow ci.yml --branch main --event push \
+            --commit "$GITHUB_SHA" --json databaseId --jq '.[0].databaseId')
+          gh run watch "$run_id" --exit-status --interval 30
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # setuptools_scm reads the version from the tags
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: false # A poisoned cache must not reach a release
+      - name: Build package
+        run: uv build --python 3.11
+      # The file name holds the version, so this also fails if the tag does not match.
+      - name: Smoke test the wheel
+        run: |
+          uv run --isolated --no-project --python 3.11 \
+            --with "dist/pgqueuer-${GITHUB_REF_NAME#v}-py3-none-any.whl" pgq --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+  # Only this job can get a PyPI token. It must not run code from the repository.
   publish-pypi-package:
-    name: Publish Python distribution to PyPI.
+    name: Publish Python distribution to PyPI
+    needs: [build]
     runs-on: ubuntu-24.04
     environment:
       name: release
       url: https://pypi.org/project/pgqueuer/
     permissions:
-      id-token: write
+      id-token: write # Trusted Publishing and attestations
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0 # Ensures tags are also fetched
-      - name: Set up Python 3.11.
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-      - name: Install release dependencies.
-        run: python3 -m pip install build twine setuptools_scm
-      - name: Build package.
-        run: python3 -m build . --sdist --wheel --outdir dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
