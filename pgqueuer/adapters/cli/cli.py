@@ -600,8 +600,8 @@ def schedules(
     async def run_async() -> None:
         async with yield_queries(ctx) as q:
             if remove:
-                schedule_ids = {types.ScheduleId(int(x)) for x in remove if x.isdigit()}
-                schedule_names = {types.CronEntrypoint(x) for x in remove if not x.isdigit()}
+                schedule_ids = {types.ScheduleId(int(x)) for x in remove if x.isdecimal()}
+                schedule_names = {types.CronEntrypoint(x) for x in remove if not x.isdecimal()}
                 await q.delete_schedule(schedule_ids, schedule_names)
             current = await q.peek_schedule()
             if as_json:
