@@ -97,7 +97,9 @@ async def test_requeued_and_retried_jobs_notify_listeners(
         else:
             await queries.requeue_jobs([job.id])
 
-        assert await heard_until_marker("after-requeue") == ["update"]
+        # Requeue is an upsert, so the trigger also announces an insert.
+        expected = ["update"] if retry else ["insert", "update"]
+        assert await heard_until_marker("after-requeue") == expected
     finally:
         await listener.close()
 

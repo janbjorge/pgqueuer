@@ -233,6 +233,39 @@ async def test_enqueue_takes_dedupe_keys_in_one_order(
         assert await waiting == expected[on_conflict]
 
 
+async def test_requeue_takes_dedupe_keys_in_one_order(apgdriver: AsyncpgDriver, dsn: str) -> None:
+    """Requeue takes keys in the same order as enqueue, so the two cannot deadlock."""
+    q = Queries(apgdriver)
+    ids = await q.enqueue(["ep", "ep"], [None, None], [0, 0], dedupe_key=["b", "a"])
+    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
+    owner = QueueManagerId(uuid.uuid4())
+    jobs = await q.dequeue(2, params, owner, None, timedelta(seconds=30))
+    await q.log_jobs([(job, "failed", None) for job in jobs])
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        asyncio.timeout(10),
+    ):
+        async with other.transaction():
+            other_q = Queries(AsyncpgDriver(other))
+            await other_q.enqueue("ep", None, dedupe_key="a")
+            waiting = tasks.create_task(requeue_is_duplicate(q, ids))
+            while not await other.fetchval(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"
+            ):
+                await asyncio.sleep(0.01)
+            await other_q.enqueue("ep", None, dedupe_key="b")
+        assert await waiting
+
+
+async def requeue_is_duplicate(q: Queries, ids: list[JobId]) -> bool:
+    try:
+        await q.requeue_jobs(ids)
+    except DuplicateJobError:
+        return True
+    return False
+
+
 async def enqueue_keys(
     q: Queries,
     keys: list[str | None],
