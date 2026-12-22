@@ -598,7 +598,7 @@ class TestGotoJob:
         assert response.status_code == 307
         assert response.headers["location"].endswith(f"/jobs/{job_id}")
 
-    @pytest.mark.parametrize("bad", ["-1; drop", "²", "12.5", ""])
+    @pytest.mark.parametrize("bad", ["-1; drop", "²", "12.5", "", "9" * 5000])
     async def test_garbage_redirects_to_jobs(self, client: httpx.AsyncClient, bad: str) -> None:
         response = await client.get("/jobs/goto", params={"id": bad})
         assert response.status_code == 307
@@ -616,6 +616,7 @@ class TestBadInput:
             "/jobs?page=999999999999999999999",
             "/partials/jobs?page=999999999999999999999",
             "/jobs/99999999999999999999",
+            "/jobs/-99999999999999999999",
             "/workers?stale_after=999999999999999",
             "/partials/workers?stale_after=999999999999999",
             "/jobs?entrypoint=%00",
@@ -624,13 +625,14 @@ class TestBadInput:
     async def test_get_is_rejected(self, client: httpx.AsyncClient, url: str) -> None:
         assert (await client.get(url)).status_code == 422
 
-    @pytest.mark.parametrize("raw", ["abc", "99999999999999999999"])
+    @pytest.mark.parametrize("raw", ["abc", "99999999999999999999", "-99999999999999999999"])
     async def test_requeue_id_is_rejected(self, client: httpx.AsyncClient, raw: str) -> None:
         response = await client.post("/jobs/requeue", data={"ids": raw})
         assert response.status_code == 422
 
-    async def test_cancel_id_is_rejected(self, client: httpx.AsyncClient) -> None:
-        response = await client.post("/jobs/99999999999999999999/cancel")
+    @pytest.mark.parametrize("raw", ["99999999999999999999", "-99999999999999999999"])
+    async def test_cancel_id_is_rejected(self, client: httpx.AsyncClient, raw: str) -> None:
+        response = await client.post(f"/jobs/{raw}/cancel")
         assert response.status_code == 422
 
 
