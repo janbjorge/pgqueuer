@@ -20,6 +20,7 @@ from examples.fastapi_usage import create_app, get_pgq_queries
 from pgqueuer import Job, PgQueuer
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.inmemory.jobs import ReadyLane
+from pgqueuer.core.completion import CompletionWatcher
 from pgqueuer.domain.errors import DuplicateJobError
 from pgqueuer.domain.models import CronExpressionEntrypoint, TracebackRecord
 from pgqueuer.domain.types import (
@@ -1068,3 +1069,47 @@ async def test_driver_execute_raises(driver: InMemoryDriver) -> None:
 def test_driver_shutdown_event(driver: InMemoryDriver) -> None:
     assert isinstance(driver.shutdown, asyncio.Event)
     assert not driver.shutdown.is_set()
+
+
+@pytest.mark.parametrize("remove", ("cancel", "clear"))
+async def test_removal_resolves_a_waiter_without_refresh(
+    queries: InMemoryQueries, remove: str
+) -> None:
+    """PostgreSQL notifies table_changed on DELETE, so no refresh poll is needed."""
+    (jid,) = await queries.enqueue(["ep"], [None], [0])
+    async with asyncio.timeout(2):
+        async with CompletionWatcher(queries=queries, refresh_interval=None) as watcher:
+            waiter = watcher.wait_for(jid)
+            await asyncio.sleep(0.1)
+            if remove == "cancel":
+                await queries.mark_job_as_cancelled([jid])
+            else:
+                await queries.clear_queue("ep")
+            await waiter
+
+
+async def test_terminal_log_has_the_priority_of_the_row(queries: InMemoryQueries) -> None:
+    await queries.enqueue("ep", b"x", priority=0, dedupe_key="k")
+    (job,) = await queries.dequeue(
+        1,
+        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+        QueueManagerId(uuid.uuid4()),
+        None,
+        timedelta(seconds=30),
+    )
+    await queries.enqueue("ep", b"y", priority=5, dedupe_key="k", on_conflict="update_priority")
+    await queries.log_jobs([(job, "successful", None)])
+    assert (await queries.queue_log())[-1].priority == 5
+
+
+async def test_browse_queue_treats_an_empty_filter_as_none(queries: InMemoryQueries) -> None:
+    await queries.enqueue("ep", b"x")
+    assert len(await queries.browse_queue(statuses=[], entrypoints=[])) == 1
+
+
+async def test_failed_batch_enqueue_adds_no_job(queries: InMemoryQueries) -> None:
+    with pytest.raises(OverflowError):
+        await queries.enqueue(
+            ["ep", "ep"], [None, None], [0, 0], execute_after=[None, timedelta.max]
+        )
+    assert not queries.job_table.rows

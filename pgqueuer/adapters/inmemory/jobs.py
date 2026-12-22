@@ -246,8 +246,10 @@ class JobTable:
         self.reject_conflicts(normed, on_conflict)
         ids: list[JobId | None] = []
         created: list[JobRow] = []
+        # An unrepresentable time fails the whole batch before a row is added, as in PostgreSQL.
+        due = [now + delay for delay in normed.execute_after]
         for index in range(len(normed.entrypoint)):
-            outcome = self.insert_one(normed, index, on_conflict, now)
+            outcome = self.insert_one(normed, index, on_conflict, now, due[index])
             ids.append(outcome.job_id)
             if outcome.row is not None:
                 created.append(outcome.row)
@@ -278,12 +280,13 @@ class JobTable:
         index: int,
         on_conflict: OnConflict,
         now: datetime,
+        execute_after: datetime,
     ) -> InsertOutcome:
         key = normed.dedupe_key[index]
         holder = None if key is None else self.dedupe.holder(key)
         if holder is not None:
             return self.resolve_conflict(normed, index, on_conflict, holder)
-        return self.append_job(normed, index, now, key)
+        return self.append_job(normed, index, now, key, execute_after)
 
     def resolve_conflict(
         self,
@@ -311,6 +314,7 @@ class JobTable:
         index: int,
         now: datetime,
         key: str | None,
+        execute_after: datetime,
     ) -> InsertOutcome:
         job_id = self.next_id
         self.next_id += 1
@@ -321,7 +325,7 @@ class JobTable:
             created=now,
             updated=now,
             heartbeat=now,
-            execute_after=now + normed.execute_after[index],
+            execute_after=execute_after,
             status="queued",
             entrypoint=QueueEntrypoint(normed.entrypoint[index]),
             payload=normed.payload[index],
@@ -447,11 +451,11 @@ class JobTable:
             or row.queue_manager_id == job.queue_manager_id
         )
 
-    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> bool:
+    def finish(self, job: models.Job, status: JOB_STATUS, now: datetime) -> JobRow | None:
         job_id = int(job.id)
         # Gone (cleared) or owned by a newer picker: leave the existing log alone.
         if job_id not in self.rows or not self.owned_by(job):
-            return False
+            return None
         row = self.rows[job_id]
         self.release(row)
         if status == "failed":
@@ -463,7 +467,7 @@ class JobTable:
         else:
             self.rows.pop(job_id)
             self.dedupe.forget(job_id)
-        return True
+        return row
 
     def retry(self, job: models.Job, delay: timedelta, now: datetime) -> JobRow | None:
         row = self.rows.get(int(job.id))
@@ -659,8 +663,8 @@ class JobTable:
         rows = [
             job
             for job in self.rows.values()
-            if (statuses is None or job.status in statuses)
-            and (entrypoints is None or job.entrypoint in entrypoints)
+            if (not statuses or job.status in statuses)
+            and (not entrypoints or job.entrypoint in entrypoints)
         ]
         rows.sort(key=lambda job: (-job.priority, job.id))
         return [job.to_model() for job in rows[offset : offset + limit]]

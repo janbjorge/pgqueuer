@@ -256,14 +256,15 @@ class InMemoryQueries:
         # Serialize first, so a record that fails changes no row, as in PostgreSQL.
         tracebacks = [record.model_dump_json() if record else None for _, _, record in job_status]
         for (job, status, _), traceback in zip(job_status, tracebacks, strict=True):
-            if not self.job_table.finish(job, status, now):
+            row = self.job_table.finish(job, status, now)
+            if row is None:
                 continue
             self.logs.append(
                 created=now,
-                job_id=int(job.id),
+                job_id=row.id,
                 status=status,
-                priority=job.priority,
-                entrypoint=job.entrypoint,
+                priority=row.priority,
+                entrypoint=row.entrypoint,
                 traceback=traceback,
             )
         # The SQL DELETE runs on every call, and its statement trigger always notifies.
@@ -324,6 +325,7 @@ class InMemoryQueries:
                 entrypoint=row.entrypoint,
                 traceback=None,
             )
+        await self.emit_table_changed("delete")
         await self.notify_job_cancellation(ids)
 
     async def clear_queue(self, entrypoint: str | list[str] | None = None) -> None:
@@ -338,6 +340,8 @@ class InMemoryQueries:
                 entrypoint=row.entrypoint,
                 traceback=None,
             )
+
+        await self.emit_table_changed("delete")
 
     async def queue_size(self) -> list[models.QueueStatistics]:
         return self.job_table.queue_size()
