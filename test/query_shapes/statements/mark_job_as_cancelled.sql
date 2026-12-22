@@ -1,7 +1,13 @@
 -- statement 1
+WITH locked AS (
+    SELECT id FROM pgqueuer
+    WHERE id = ANY($1::bigint[])
+    ORDER BY id
+    FOR UPDATE
+)
 UPDATE pgqueuer
 SET cancel_requested = NOW()
-WHERE id = ANY($1::bigint[])
+WHERE id IN (SELECT id FROM locked)
 
 -- statement 2
 WITH job_status AS (
@@ -10,23 +16,29 @@ WITH job_status AS (
         UNNEST($2::pgqueuer_status[]) AS status,
         UNNEST($3::JSONB[])                             AS traceback,
         UNNEST($4::uuid[])                              AS queue_manager_id
+), locked AS (
+    SELECT q.id, js.status
+    FROM pgqueuer q
+    JOIN job_status js ON js.id = q.id
+    WHERE q.queue_manager_id = js.queue_manager_id
+        OR (
+            js.queue_manager_id IS NULL
+            AND (js.status = 'failed' OR q.status <> 'picked')
+        )
+    ORDER BY q.id
+    FOR UPDATE OF q
 ), deleted AS (
     DELETE FROM pgqueuer q
-    USING job_status js
-    WHERE q.id = js.id
-        AND js.status != 'failed'
-        AND (
-            q.queue_manager_id = js.queue_manager_id
-            OR (js.queue_manager_id IS NULL AND q.status <> 'picked')
-        )
+    USING locked
+    WHERE q.id = locked.id
+        AND locked.status != 'failed'
     RETURNING q.id, q.entrypoint, q.priority
 ), held AS (
     UPDATE pgqueuer q
     SET status = 'failed', updated = NOW(), queue_manager_id = NULL
-    FROM job_status js
-    WHERE q.id = js.id
-        AND js.status = 'failed'
-        AND (js.queue_manager_id IS NULL OR q.queue_manager_id = js.queue_manager_id)
+    FROM locked
+    WHERE q.id = locked.id
+        AND locked.status = 'failed'
     RETURNING q.id, q.entrypoint, q.priority
 ), all_resolved AS (
     SELECT id, entrypoint, priority FROM deleted

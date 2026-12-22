@@ -15,6 +15,7 @@ from datetime import timedelta
 import asyncpg
 import pytest
 
+from pgqueuer.adapters.connections import connect_asyncpg
 from pgqueuer.adapters.persistence.queries import Queries
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.errors import DuplicateJobError
@@ -150,6 +151,57 @@ async def test_log_jobs_skips_job_cleared_while_it_ran(
     history = await q.job_log_history(jid)
     assert [e.status for e in history] == ["queued", "picked", "deleted"]
     assert await q.job_status([jid]) == [(jid, "deleted")]
+
+
+@pytest.mark.parametrize(
+    "writer",
+    ("log_jobs", "update_heartbeat", "mark_job_as_cancelled", "requeue_jobs", "clear_queue"),
+)
+async def test_job_writers_lock_rows_in_id_order(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+    writer: str,
+) -> None:
+    """A writer that waits for the lowest id holds no other row, so it cannot deadlock."""
+    q = Queries(apgdriver)
+    low, high = await q.enqueue(["ep", "ep"], [None, None], [0, 1])
+    params = {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)}
+    owner = QueueManagerId(uuid.uuid4())
+    # One claim per job, highest id first, so the table stores the rows in reverse id order.
+    jobs = [
+        job
+        for _ in range(2)
+        for job in await q.dequeue(1, params, owner, None, timedelta(seconds=30))
+    ]
+    assert [job.id for job in jobs] == [high, low]
+    if writer == "requeue_jobs":
+        for job in jobs:
+            await q.log_jobs([(job, "failed", None)])
+    # A plain index scan sorts the ids and hides the storage order.
+    await apgdriver.execute("SET enable_indexscan = off")
+    lock_row = "SELECT FROM pgqueuer WHERE id = $1 FOR UPDATE"
+
+    # The writer runs in a task group that outlives the transaction it waits for.
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        other.transaction(),
+        asyncio.timeout(10),
+    ):
+        await other.execute(lock_row, low)
+        if writer == "log_jobs":
+            tasks.create_task(q.log_jobs([(job, "successful", None) for job in jobs]))
+        elif writer == "update_heartbeat":
+            tasks.create_task(q.update_heartbeat([high, low], queue_manager_id=owner))
+        elif writer == "mark_job_as_cancelled":
+            tasks.create_task(q.mark_job_as_cancelled([high, low]))
+        elif writer == "requeue_jobs":
+            tasks.create_task(q.requeue_jobs([high, low]))
+        else:
+            tasks.create_task(q.clear_queue("ep"))
+        while not await other.fetchval("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"):
+            await asyncio.sleep(0.01)
+        await other.execute(lock_row, high)
 
 
 async def test_schedule_fetch_skips_row_locked_by_another_picker(
