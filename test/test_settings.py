@@ -91,6 +91,12 @@ def test_db_schema_env_binding(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("clean_connection_env")
+def test_bare_db_schema_env_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_SCHEMA", "app_data")
+    assert DBSettings().db_schema is None
+
+
+@pytest.mark.usefixtures("clean_connection_env")
 def test_db_schema_lowercase_normalized() -> None:
     """Unquoted identifiers fold to lowercase; the nspname literal must match."""
     settings = DBSettings(db_schema="Billing")

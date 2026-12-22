@@ -59,11 +59,12 @@ def _asyncpg_connect_kwargs(settings: ConnectionSettings) -> AsyncpgConnectKwarg
     libpq does), so the fallback lives here, on the asyncpg path only.
     """
     kwargs: AsyncpgConnectKwargs = {}
-    timeout = settings.connect_timeout
-    if timeout is None and (env := os.environ.get("PGCONNECT_TIMEOUT")):
-        timeout = float(env)
-    if timeout is not None:
-        kwargs["timeout"] = timeout
+    if settings.connect_timeout is not None:
+        kwargs["timeout"] = settings.connect_timeout
+    elif env := os.environ.get("PGCONNECT_TIMEOUT"):
+        # As in libpq, zero or less means no limit. asyncpg types no "none", so use a huge one.
+        seconds = float(env)
+        kwargs["timeout"] = seconds if seconds > 0 else 1e9
     if settings.application_name is not None:
         kwargs["server_settings"] = {"application_name": settings.application_name}
     return kwargs

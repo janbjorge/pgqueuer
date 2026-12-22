@@ -188,7 +188,7 @@ class DBSettings(BaseSettings):
     # connection's search_path (env var: PGQUEUER_SCHEMA).
     db_schema: SchemaName | None = Field(
         default=None,
-        validation_alias=AliasChoices("db_schema", "pgqueuer_schema"),
+        validation_alias=AliasChoices("pgqueuer_schema"),
     )
 
     channel: ChannelName = Field(

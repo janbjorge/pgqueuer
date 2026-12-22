@@ -60,6 +60,7 @@ async def test_the_script_does_not_rebuild_current_redefined_indexes(
 ) -> None:
     settings = DBSettings()
     names = (
+        f"{settings.queue_table}_ep_prio_id_idx",
         f"{settings.queue_table_log}_not_aggregated",
         f"{settings.queue_table_log}_status",
         f"{settings.statistics_table}_unique_count",
@@ -85,6 +86,19 @@ async def test_the_script_rebuilds_a_stale_redefined_index(
 
     definition = await index_definition(apgdriver, name)
     assert "USING btree ((1)) WHERE (NOT aggregated)" in definition
+
+
+async def test_the_script_rebuilds_a_stale_claim_index(apgdriver: AsyncpgDriver) -> None:
+    settings = DBSettings()
+    name = f"{settings.queue_table}_ep_prio_id_idx"
+    await apgdriver.execute(f"DROP INDEX {name};")
+    await apgdriver.execute(
+        f"CREATE INDEX {name} ON {settings.queue_table} (entrypoint, priority DESC, id);"
+    )
+
+    await apply_converge_script(apgdriver, settings)
+
+    assert "execute_after" in await index_definition(apgdriver, name)
 
 
 async def test_the_script_rebuilds_a_stale_log_status_index(

@@ -155,6 +155,8 @@ def redefined_indexes(settings: DBSettings) -> tuple[IndexName, ...]:
     from the declaration; the planner reads the catalog.
     """
     return (
+        # Gained execute_after in #1226, so deferred rows are not fetched on each claim.
+        IndexName(f"{settings.queue_table}_ep_prio_id_idx"),
         # Shipped briefly as a 4-column composite before the revert.
         IndexName(f"{settings.queue_table_log}_not_aggregated"),
         # Narrowed from a full-table (status) index to a partial exception index.
