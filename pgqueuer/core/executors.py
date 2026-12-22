@@ -128,7 +128,7 @@ class DatabaseRetryEntrypointExecutor(EntrypointExecutor):
             except OverflowError:
                 # The uncapped delay no longer fits a timedelta (or a float), so the cap applies.
                 delay = self.max_delay
-            raise errors.RetryRequested(delay=delay, reason=str(e)) from e
+            raise errors.RetryRequested(delay=delay, reason=models.safe_str(e)) from e
 
 
 @dataclasses.dataclass
