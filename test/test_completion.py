@@ -383,3 +383,19 @@ async def test_completion_empty_waiters_skips_job_status(
         await asyncio.sleep(0.08)
 
     assert calls == []
+
+
+async def test_failed_enter_leaves_no_poll_task(
+    queries: InMemoryQueries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(*_args: object) -> None:
+        raise ConnectionError("no listen")
+
+    watcher = CompletionWatcher(queries=queries)
+    monkeypatch.setattr(watcher.listener, "add_listener", refuse)
+
+    with pytest.raises(ConnectionError):
+        async with watcher:
+            pass
+
+    assert not watcher.task_manager.tasks

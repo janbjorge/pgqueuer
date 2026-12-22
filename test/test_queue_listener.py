@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from pgqueuer.core import tm
 from pgqueuer.core.listeners import QueueListener
 from pgqueuer.domain import errors, models, types
 from pgqueuer.ports.driver import NotifyCallback
@@ -244,3 +245,23 @@ async def test_drain_events_clears_backlog() -> None:
         assert ql.events.qsize() == 3
         ql.drain_events()
         assert ql.events.empty()
+
+
+async def test_health_check_waits_after_a_probe_that_fails_at_once() -> None:
+    """A short blip does not spend all allowed misses in one go."""
+    probes: list[types.HealthCheckId] = []
+    bus = FakeNotificationBus()
+
+    async def refuse(health_check_event_id: types.HealthCheckId) -> None:
+        probes.append(health_check_event_id)
+        raise ConnectionError("blip")
+
+    bus.notify_health_check = refuse
+    ql = make_listener(bus, health_check_interval=timedelta(seconds=10))
+    ql.listening.set()
+    async with tm.cancel_on_exit(
+        asyncio.create_task(ql.run_periodic_health_check(asyncio.Event()))
+    ) as checks:
+        await asyncio.sleep(0.05)
+        assert not checks.done()
+        assert len(probes) == 1
