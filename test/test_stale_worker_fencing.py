@@ -350,3 +350,46 @@ async def test_in_memory_stale_worker_heartbeat_does_not_refresh_taken_over_job(
 
         recovered = await dequeue_as(queries, QueueManagerId(uuid.uuid4()))
         assert [j.id for j in recovered] == [job_id]
+
+
+async def dequeue_ep(
+    queries: QueueRepositoryPort,
+    queue_manager_id: QueueManagerId,
+    budget: int | None = None,
+    heartbeat_timeout: timedelta = timedelta(seconds=30),
+) -> list[Job]:
+    return await queries.dequeue(
+        batch_size=1,
+        entrypoints={QueueEntrypoint("ep"): EntrypointExecutionParameter(concurrency_limit=0)},
+        queue_manager_id=queue_manager_id,
+        global_concurrency_limit=budget,
+        heartbeat_timeout=heartbeat_timeout,
+    )
+
+
+@pytest.mark.parametrize("backend", ("postgres", "inmemory"))
+async def test_own_stale_job_does_not_fill_the_worker_budget(
+    backend: str, apgdriver: AsyncpgDriver, queries: InMemoryQueries
+) -> None:
+    """A claim whose response was lost stays picked; its worker must get it again."""
+    repository = Queries(apgdriver) if backend == "postgres" else queries
+    worker = QueueManagerId(uuid.uuid4())
+    await repository.enqueue(["ep"], [None], [0])
+    (lost,) = await dequeue_ep(repository, worker, budget=1)
+    await asyncio.sleep(0.2)
+    again = await dequeue_ep(repository, worker, budget=1, heartbeat_timeout=timedelta(seconds=0.1))
+    assert [job.id for job in again] == [lost.id]
+
+
+@pytest.mark.parametrize("backend", ("postgres", "inmemory"))
+async def test_resent_retry_leaves_the_next_attempt_running(
+    backend: str, apgdriver: AsyncpgDriver, queries: InMemoryQueries
+) -> None:
+    repository = Queries(apgdriver) if backend == "postgres" else queries
+    worker = QueueManagerId(uuid.uuid4())
+    await repository.enqueue(["ep"], [None], [0])
+    (first,) = await dequeue_ep(repository, worker)
+    await repository.retry_job(first, timedelta(0), None)
+    await dequeue_ep(repository, worker)
+    await repository.retry_job(first, timedelta(0), None)
+    assert [(s.status, s.count) for s in await repository.queue_size()] == [("picked", 1)]

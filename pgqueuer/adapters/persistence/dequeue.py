@@ -33,6 +33,8 @@ def statement(*ctes: str) -> str:
 def worker_load(queue: str, batch: int, budget: str) -> str:
     # headroom, not the total, is what stops a batch overshooting: the total
     # only says whether a dequeue may start, never how much it may take.
+    # A row with an expired heartbeat does not count. It can be a claim whose reply
+    # was lost, and counted it would stop this worker from ever claiming it again.
     return f"""
         -- This worker's picked jobs, and how many more this batch may claim.
         worker_load AS (
@@ -42,6 +44,7 @@ def worker_load(queue: str, batch: int, budget: str) -> str:
             FROM {queue}
             WHERE queue_manager_id = $2
               AND entrypoint = ANY($1)
+              AND heartbeat >= NOW() - $3::interval
         )
     """
 

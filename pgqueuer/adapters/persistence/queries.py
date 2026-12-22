@@ -539,6 +539,7 @@ class Queries:
             delay,
             traceback_record.model_dump_json() if traceback_record else None,
             job.queue_manager_id,
+            job.attempts,
         )
         if retried:
             await self.notify_table_changed("update")
