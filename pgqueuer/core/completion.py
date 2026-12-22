@@ -89,11 +89,12 @@ class CompletionWatcher:
         self.listener = listeners.listener_for(self.queries, self.driver)
 
     async def __aenter__(self) -> Self:
-        if self.refresh_interval is not None:
-            self.task_manager.add(asyncio.create_task(self._poll_for_change(self.refresh_interval)))
         await self.listener.add_listener(
             listeners.channel_of(self.queries), self._is_relevant_event
         )
+        # Started after the listener: __aexit__ does not run when this method raises.
+        if self.refresh_interval is not None:
+            self.task_manager.add(asyncio.create_task(self._poll_for_change(self.refresh_interval)))
         self._schedule_refresh_waiters()
         return self
 
