@@ -10,7 +10,6 @@ try:
     from fastapi import (
         APIRouter,
         Depends,
-        Form,
         HTTPException,
         Path as PathParam,
         Query,
@@ -33,7 +32,7 @@ except ImportError as e:
 
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, TypeAdapter, ValidationError
 
 from pgqueuer.adapters.web.deps import get_broadcaster, get_insights, get_management
 from pgqueuer.adapters.web.payload import render_payload
@@ -50,7 +49,10 @@ JobIdParam = Annotated[int, PathParam(le=2**63 - 1)]
 CountParam = Annotated[int, Query(le=2**31 - 1)]
 # PostgreSQL text cannot hold NUL.
 TextParam = Annotated[str, Query(pattern=r"^[^\x00]*$")]
-FormIds = Annotated[list[Annotated[int, Field(le=2**63 - 1)]] | None, Form()]
+
+
+# Not a Form() parameter: that needs python-multipart just to build the router.
+requeue_ids = TypeAdapter(list[Annotated[int, Field(le=2**63 - 1)]])
 
 
 def static_media_type(filename: str) -> str | None:
@@ -576,9 +578,14 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         dependencies=[Depends(verify_same_origin)],
     )
     async def requeue_jobs_action(
+        request: Request,
         management: Annotated[QueueManagementService, Depends(get_management)],
-        ids: FormIds = None,
     ) -> Response:
+        form = await request.form()
+        try:
+            ids = requeue_ids.validate_python(form.getlist("ids"))
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail="invalid job id") from exc
         if ids:
             try:
                 await management.requeue([types.JobId(job_id) for job_id in ids])

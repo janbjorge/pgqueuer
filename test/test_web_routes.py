@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
@@ -631,6 +632,13 @@ class TestBadInput:
     async def test_cancel_id_is_rejected(self, client: httpx.AsyncClient) -> None:
         response = await client.post("/jobs/99999999999999999999/cancel")
         assert response.status_code == 422
+
+
+def test_router_builds_without_python_multipart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fastapi extra has no python-multipart, and the router must still build."""
+    monkeypatch.setitem(sys.modules, "python_multipart", None)
+    monkeypatch.setitem(sys.modules, "multipart", None)
+    create_web_router()
 
 
 class TestFailuresSelectAll:
