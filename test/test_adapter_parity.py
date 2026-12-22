@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypeAlias, assert_never, cast
+from typing import Any, Literal, TypeAlias, assert_never, cast
 
 import pytest
 
@@ -288,6 +288,17 @@ async def test_queue_size_order_matches(apgdriver: AsyncpgDriver) -> None:
         await q.enqueue(["a", "a"], [b"1", b"2"], [0, 0])
         await q.dequeue(1, entrypoints, owner(), None, timeout())
     assert norm_value(await memory.queue_size()) == norm_value(await postgres.queue_size())
+
+
+async def test_enqueue_takes_bytes_like_and_rejects_dict(apgdriver: AsyncpgDriver) -> None:
+    rejected: Any = {"a": 1}
+    accepted: Any = memoryview(b"1")
+    for q in pair(apgdriver):
+        with pytest.raises(TypeError, match=r"json\.dumps"):
+            await q.enqueue("ep", rejected)
+        await q.enqueue("ep", accepted)
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        assert job.payload == b"1"
 
 
 Conflict = Literal["raise", "skip", "update_priority"]

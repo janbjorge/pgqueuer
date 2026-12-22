@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import uuid
 from datetime import timedelta
 
@@ -111,6 +112,13 @@ def test_raising_duplicate_job_translates_unique_violation() -> None:
         raise exc
     assert raised.value.dedupe_key == ["k"]
     assert raised.value.__cause__ is exc
+
+
+def test_duplicate_job_error_names_the_keys() -> None:
+    error = DuplicateJobError(["a", None, "b"])
+    assert "Keys in the call: 'a', 'b'." in str(error)
+    assert str(copy.copy(error)) == str(error)
+    assert "requeue" in str(DuplicateJobError([]))
 
 
 async def enqueue_job(driver: object) -> object:

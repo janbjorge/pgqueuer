@@ -28,7 +28,10 @@ from pgqueuer.domain.settings import (
     ConnectionSettings as ConnectionSettings,
     DBSettings as DBSettings,
 )
-from pgqueuer.errors import RetryRequested as RetryRequested
+from pgqueuer.errors import (
+    DuplicateJobError as DuplicateJobError,
+    RetryRequested as RetryRequested,
+)
 from pgqueuer.executors import (
     AbstractEntrypointExecutor as AbstractEntrypointExecutor,
     DatabaseRetryEntrypointExecutor as DatabaseRetryEntrypointExecutor,
