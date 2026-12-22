@@ -40,6 +40,10 @@
 - An exception whose `__str__` raises is logged, retried and traced.
 - The listener health check waits before it retries a probe that failed at
   once.
+- `job_status` returns the status that was written last. Before, a
+  `clear_queue` during a claim could leave the status `picked`, and
+  `CompletionWatcher` waited forever.
+- `CompletionWatcher` leaves no poll task when it cannot listen.
 - `PGCONNECT_TIMEOUT=0` means no limit for asyncpg. Before, each connect
   failed.
 - The job page shows a payload as text when Python cannot load its JSON.
