@@ -205,3 +205,26 @@ async def test_pg_failed_releases_dedupe_key(apgdriver: AsyncpgDriver) -> None:
     # is excluded from the unique index (status IN ('queued', 'picked')).
     ids = await queries.enqueue("dedupe_hold", b"second", priority=1, dedupe_key="dk1")
     assert len(ids) == 1
+
+
+async def test_requeue_works_with_a_generated_column(apgdriver: AsyncpgDriver) -> None:
+    """Requeue must not write a column that enqueue leaves alone."""
+    await apgdriver.execute(
+        "ALTER TABLE pgqueuer ADD COLUMN tag text GENERATED ALWAYS AS (entrypoint) STORED"
+    )
+    queries = Queries(apgdriver)
+    (job_id,) = await queries.enqueue("ep", None)
+    (job,) = await queries.dequeue(
+        1,
+        {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+        QueueManagerId(uuid.uuid4()),
+        None,
+        timedelta(seconds=30),
+    )
+    await queries.log_jobs([(job, "failed", None)])
+
+    await queries.requeue_jobs([job_id])
+
+    row = await queries.queue_job_by_id(job_id)
+    assert row is not None
+    assert row.status == "queued"

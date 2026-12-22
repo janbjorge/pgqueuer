@@ -1,11 +1,12 @@
 WITH locked AS (
-    SELECT * FROM pgqueuer
+    SELECT id, priority, entrypoint, status, dedupe_key
+    FROM pgqueuer
     WHERE id = ANY($1::bigint[]) AND status = 'failed'
     ORDER BY id
     FOR UPDATE
 ), requeued AS (
-    INSERT INTO pgqueuer
-    SELECT * FROM locked
+    INSERT INTO pgqueuer (id, priority, entrypoint, status)
+    SELECT id, priority, entrypoint, status FROM locked
     -- Same key order as enqueue: the two cannot deadlock on shared dedupe keys.
     ORDER BY dedupe_key, id
     ON CONFLICT (id) DO UPDATE

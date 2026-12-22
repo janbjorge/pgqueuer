@@ -600,13 +600,14 @@ class QueryQueueBuilder:
         # An upsert, because an UPDATE cannot fix the order in which it takes the dedupe keys.
         # Each id is present and locked, so the insert part never adds a row.
         return f"""WITH locked AS (
-            SELECT * FROM {self.qualified.queue_table}
+            SELECT id, priority, entrypoint, status, dedupe_key
+            FROM {self.qualified.queue_table}
             WHERE id = ANY($1::bigint[]) AND status = 'failed'
             ORDER BY id
             FOR UPDATE
         ), requeued AS (
-            INSERT INTO {self.qualified.queue_table}
-            SELECT * FROM locked
+            INSERT INTO {self.qualified.queue_table} (id, priority, entrypoint, status)
+            SELECT id, priority, entrypoint, status FROM locked
             -- Same key order as enqueue: the two cannot deadlock on shared dedupe keys.
             ORDER BY dedupe_key, id
             ON CONFLICT (id) DO UPDATE
