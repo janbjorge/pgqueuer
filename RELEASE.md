@@ -12,6 +12,48 @@
 
 ---
 
+## v2.4.1
+
+### Changed
+
+- The `psycopg` extra requires `psycopg>=3.2.4`. Older releases lose a NOTIFY
+  that arrives while a query runs. A healthy worker then failed its health
+  check, or lost a cancel.
+- PgQueuer does not read the schema from a bare `DB_SCHEMA` environment
+  variable. Set `PGQUEUER_SCHEMA`. Before, `DB_SCHEMA` won over it.
+- `pgq web` waits at most 5 seconds for open requests when it stops. Before,
+  an open event stream stopped the shutdown.
+- The dashboard answers `422` for an id, page or `stale_after` value that is
+  out of range or not a number. Before, it answered `500`.
+
+### Fixed
+
+- A cancel is not lost when a worker claims or retries the job at the same
+  time, or gets the NOTIFY before it registers the job.
+- A retry that is sent again does not requeue the next attempt.
+- A worker claims its own job again when the reply to the claim was lost.
+  Before, that job could fill `max_concurrent_tasks`.
+- `PgQueuer.run` lets running jobs finish when the scheduler fails after the
+  queue manager. Before, it cancelled and deleted them.
+- `pgq sql upgrade` rebuilds the claim index `ep_prio_id_idx`. If you used
+  that script to upgrade to v2.3.0 or later, run it again.
+- An exception whose `__str__` raises is logged, retried and traced.
+- The listener health check waits before it retries a probe that failed at
+  once.
+- `job_status` returns the status that was written last. Before, a
+  `clear_queue` during a claim could leave the status `picked`, and
+  `CompletionWatcher` waited forever.
+- `CompletionWatcher` leaves no poll task when it cannot listen.
+- `PGCONNECT_TIMEOUT=0` means no limit for asyncpg. Before, each connect
+  failed.
+- The job page shows a payload as text when Python cannot load its JSON.
+- `pgq schedules -r` accepts a superscript digit as a name.
+- `InMemoryQueries` sends table events on cancel and clear, logs the priority
+  of the row, reads an empty browse filter as no filter, and adds no job when
+  a batch fails.
+
+---
+
 ## v2.4.0
 
 ### Added
