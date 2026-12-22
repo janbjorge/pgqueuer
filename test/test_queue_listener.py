@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from pgqueuer.core import tm
 from pgqueuer.core.listeners import QueueListener
 from pgqueuer.domain import errors, models, types
 from pgqueuer.ports.driver import NotifyCallback
@@ -258,8 +259,9 @@ async def test_health_check_waits_after_a_probe_that_fails_at_once() -> None:
     bus.notify_health_check = refuse
     ql = make_listener(bus, health_check_interval=timedelta(seconds=10))
     ql.listening.set()
-    checks = asyncio.create_task(ql.run_periodic_health_check(asyncio.Event()))
-    await asyncio.sleep(0.05)
-    assert not checks.done()
-    assert len(probes) == 1
-    checks.cancel()
+    async with tm.cancel_on_exit(
+        asyncio.create_task(ql.run_periodic_health_check(asyncio.Event()))
+    ) as checks:
+        await asyncio.sleep(0.05)
+        assert not checks.done()
+        assert len(probes) == 1
