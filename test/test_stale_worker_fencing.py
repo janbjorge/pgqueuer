@@ -14,6 +14,7 @@ import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
+from pgqueuer.core import tm
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.models import Job
@@ -411,16 +412,15 @@ async def test_late_heartbeats_do_not_lift_the_worker_limit(queries: InMemoryQue
         await release.wait()
 
     await queries.enqueue(["ep"] * 2, [b"first", b"block"], [0] * 2)
-    run = asyncio.create_task(
-        qm.run(
-            batch_size=2,
-            max_concurrent_tasks=2,
-            heartbeat_timeout=timedelta(seconds=0.4),
-            dequeue_timeout=timedelta(seconds=0.05),
-        )
+    worker = qm.run(
+        batch_size=2,
+        max_concurrent_tasks=2,
+        heartbeat_timeout=timedelta(seconds=0.4),
+        dequeue_timeout=timedelta(seconds=0.05),
     )
-    await asyncio.sleep(1.2)
-    assert len(started) == 2
-    release.set()
-    qm.shutdown.set()
-    await run
+    async with tm.cancel_on_exit(asyncio.create_task(worker)) as run:
+        await asyncio.sleep(1.2)
+        assert len(started) == 2
+        release.set()
+        qm.shutdown.set()
+        await run
