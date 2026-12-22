@@ -300,7 +300,7 @@ class QueryQueueBuilder:
         # Restating the index predicate is what lets PostgreSQL infer the
         # arbiter; spelled() qualifies the enum for a schema'd install.
         predicate = schema_ddl.spelled(dedupe_predicate(self.settings), self.settings)
-        same_key = ""
+        same_key = lock_held = after_lock = ""
         if on_conflict == "skip":
             on_conflict_clause = f"""ON CONFLICT (dedupe_key)
                 WHERE {predicate}
@@ -311,6 +311,16 @@ class QueryQueueBuilder:
                 DO UPDATE SET priority = GREATEST(job.priority, EXCLUDED.priority)"""
             # An updated job keeps its own id, so it maps back to its input by key.
             same_key = "OR i.dedupe_key = ins.dedupe_key"
+            # The update locks jobs that other writers lock in id order, so do the same first.
+            lock_held = f"""locked AS (
+            SELECT id FROM {self.qualified.queue_table}
+            WHERE dedupe_key = ANY($5::text[]) AND {predicate}
+            ORDER BY id
+            FOR UPDATE
+        ),
+        """
+            # A CTE that nothing reads does not run.
+            after_lock = "WHERE (SELECT COUNT(*) FROM locked) >= 0"
         elif on_conflict == "raise":
             on_conflict_clause = ""
         else:
@@ -334,12 +344,15 @@ class QueryQueueBuilder:
             ) WITH ORDINALITY AS
                 t(priority, entrypoint, payload, execute_after, dedupe_key, headers, ord)
         ),
-        inserted AS (
+        {lock_held}inserted AS (
             INSERT INTO {self.qualified.queue_table} AS job
             (id, priority, entrypoint, payload, execute_after, dedupe_key, headers, status)
             SELECT id, priority, entrypoint, payload, execute_after + NOW(),
                 dedupe_key, headers, 'queued'
             FROM input
+            {after_lock}
+            -- One common key order: two calls that share dedupe keys cannot deadlock.
+            ORDER BY dedupe_key, ord
             {on_conflict_clause}
             RETURNING id, entrypoint, priority, dedupe_key
         ),
@@ -816,6 +829,8 @@ class QuerySchedulerBuilder:
         )
         INSERT INTO {self.qualified.schedules_table} (expression, next_run, entrypoint)
         SELECT expression, NOW() + delay, entrypoint FROM params
+        -- One common order: two schedulers that start together cannot deadlock.
+        ORDER BY entrypoint, expression
         ON CONFLICT (entrypoint, expression) DO NOTHING"""
 
     def build_fetch_schedule_query(self) -> str:

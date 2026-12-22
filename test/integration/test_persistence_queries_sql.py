@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import timedelta
+from typing import get_args
 
 import asyncpg
 import pytest
@@ -24,6 +25,8 @@ from pgqueuer.domain.types import (
     JOB_STATUS,
     CronEntrypoint,
     CronExpression,
+    JobId,
+    OnConflict,
     QueueEntrypoint,
     QueueManagerId,
 )
@@ -202,6 +205,112 @@ async def test_job_writers_lock_rows_in_id_order(
         while not await other.fetchval("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"):
             await asyncio.sleep(0.01)
         await other.execute(lock_row, high)
+
+
+@pytest.mark.parametrize("on_conflict", get_args(OnConflict))
+async def test_enqueue_takes_dedupe_keys_in_one_order(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+    on_conflict: OnConflict,
+) -> None:
+    """A call that waits for its first key holds no other key, so it cannot deadlock."""
+    q = Queries(apgdriver)
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        asyncio.timeout(10),
+    ):
+        async with other.transaction():
+            other_q = Queries(AsyncpgDriver(other))
+            held = await other_q.enqueue("ep", None, dedupe_key="a")
+            waiting = tasks.create_task(enqueue_keys(q, ["b", "a"], on_conflict))
+            while not await other.fetchval(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"
+            ):
+                await asyncio.sleep(0.01)
+            held += await other_q.enqueue("ep", None, dedupe_key="b")
+        expected = {"raise": None, "skip": [None, None], "update_priority": held[::-1]}
+        assert await waiting == expected[on_conflict]
+
+
+async def enqueue_keys(
+    q: Queries,
+    keys: list[str | None],
+    on_conflict: OnConflict,
+) -> list[JobId] | list[JobId | None] | None:
+    """Enqueue one job per key; None when the call raises DuplicateJobError."""
+    names: list[str] = ["ep"] * len(keys)
+    payloads: list[bytes | None] = [None] * len(keys)
+    priorities = [0] * len(keys)
+    try:
+        if on_conflict == "skip":
+            return await q.enqueue(
+                names, payloads, priorities, dedupe_key=keys, on_conflict=on_conflict
+            )
+        return await q.enqueue(
+            names, payloads, priorities, dedupe_key=keys, on_conflict=on_conflict
+        )
+    except DuplicateJobError:
+        return None
+
+
+async def test_enqueue_update_priority_locks_rows_in_id_order(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+) -> None:
+    """The other job writers lock rows in id order, whatever the order of the dedupe keys."""
+    q = Queries(apgdriver)
+    low, high = await q.enqueue(["ep", "ep"], [None, None], [0, 0], dedupe_key=["b", "a"])
+    lock_row = "SELECT FROM pgqueuer WHERE id = $1 FOR UPDATE"
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        asyncio.timeout(10),
+    ):
+        async with other.transaction():
+            await other.execute(lock_row, low)
+            waiting = tasks.create_task(
+                q.enqueue(
+                    ["ep", "ep"],
+                    [None, None],
+                    [5, 5],
+                    dedupe_key=["a", "b"],
+                    on_conflict="update_priority",
+                )
+            )
+            while not await other.fetchval(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"
+            ):
+                await asyncio.sleep(0.01)
+            await other.execute(lock_row, high)
+        assert await waiting == [high, low]
+    assert {job.priority for job in await q.browse_queue()} == {5}
+
+
+async def test_insert_schedule_takes_rows_in_one_order(
+    apgdriver: AsyncpgDriver,
+    dsn: str,
+) -> None:
+    """Schedulers that register the same schedules in a different order cannot deadlock."""
+    q = Queries(apgdriver)
+    first, second = (
+        CronExpressionEntrypoint(CronEntrypoint(name), CronExpression("* * * * *"))
+        for name in ("a", "b")
+    )
+    delay = timedelta(minutes=1)
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        other.transaction(),
+        asyncio.timeout(10),
+    ):
+        other_q = Queries(AsyncpgDriver(other))
+        await other_q.insert_schedule({first: delay})
+        tasks.create_task(q.insert_schedule({second: delay, first: delay}))
+        while not await other.fetchval("SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"):
+            await asyncio.sleep(0.01)
+        await other_q.insert_schedule({second: delay})
+    assert len(await q.peek_schedule()) == 2
 
 
 async def test_schedule_fetch_skips_row_locked_by_another_picker(

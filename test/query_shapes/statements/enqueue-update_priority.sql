@@ -16,12 +16,21 @@ WITH input AS MATERIALIZED (
     ) WITH ORDINALITY AS
         t(priority, entrypoint, payload, execute_after, dedupe_key, headers, ord)
 ),
+locked AS (
+    SELECT id FROM pgqueuer
+    WHERE dedupe_key = ANY($5::text[]) AND ((status = ANY (ARRAY['queued'::pgqueuer_status, 'picked'::pgqueuer_status])) AND (dedupe_key IS NOT NULL))
+    ORDER BY id
+    FOR UPDATE
+),
 inserted AS (
     INSERT INTO pgqueuer AS job
     (id, priority, entrypoint, payload, execute_after, dedupe_key, headers, status)
     SELECT id, priority, entrypoint, payload, execute_after + NOW(),
         dedupe_key, headers, 'queued'
     FROM input
+    WHERE (SELECT COUNT(*) FROM locked) >= 0
+    -- One common key order: two calls that share dedupe keys cannot deadlock.
+    ORDER BY dedupe_key, ord
     ON CONFLICT (dedupe_key)
         WHERE ((status = ANY (ARRAY['queued'::pgqueuer_status, 'picked'::pgqueuer_status])) AND (dedupe_key IS NOT NULL))
         DO UPDATE SET priority = GREATEST(job.priority, EXCLUDED.priority)
