@@ -115,7 +115,7 @@ curl http://localhost:3000/rpc/fn_pgqueuer_enqueue \
   -H "Content-Type: application/json" \
   -d '{
         "entrypoint": "fetch",
-        "payload": "aGVsbG8=",
+        "payload": "\\x68656c6c6f",
         "priority": 5,
         "execute_after": "10 seconds",
         "dedupe_key": "fetch:hello",
@@ -125,6 +125,10 @@ curl http://localhost:3000/rpc/fn_pgqueuer_enqueue \
 
 Optional JSON fields: `priority`, `execute_after` (e.g. `"5 minutes"`), `dedupe_key`,
 `headers` (object).
+
+`payload` is a PostgreSQL `bytea` value. Send it as hex with a `\\x` prefix, as above
+(`hello`). PostgreSQL does not decode base64 here. It also reads a backslash in plain
+text as an escape.
 
 Response body: the numeric job id.
 
