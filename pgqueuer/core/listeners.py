@@ -307,26 +307,28 @@ class QueueListener:
         while not shutdown.is_set():
             try:
                 await self.check_health(wait_timeout=self.health_check_interval)
-            except Exception:
+                misses = 0
+            except Exception as exc:
                 misses += 1
-                if misses < self.health_check_max_misses:
-                    # One late or dropped NOTIFY is not a dead listener; the miss
-                    # already waited *interval*, so probe again right away.
-                    logconfig.logger.warning(
-                        "Listener health probe %d/%d failed; retrying.",
-                        misses,
-                        self.health_check_max_misses,
-                        exc_info=True,
+                if misses >= self.health_check_max_misses:
+                    # Without required mode nothing reads this task's exception.
+                    logconfig.logger.exception(
+                        "Listener health check failed: NOTIFY wake-ups and job cancellations "
+                        "no longer reach this worker. Unless listener_mode is required, "
+                        "it keeps running and only polls every dequeue timeout: restart it."
                     )
-                    continue
-                # Without required mode nothing reads this task's exception.
-                logconfig.logger.exception(
-                    "Listener health check failed: NOTIFY wake-ups and job cancellations "
-                    "no longer reach this worker. Unless listener_mode is required, "
-                    "it keeps running and only polls every dequeue timeout: restart it."
+                    raise
+                logconfig.logger.warning(
+                    "Listener health probe %d/%d failed; retrying.",
+                    misses,
+                    self.health_check_max_misses,
+                    exc_info=True,
                 )
-                raise
-            misses = 0
+                # One late or dropped NOTIFY is not a dead listener. A timed-out probe
+                # already waited the interval, so probe again at once. Any other error
+                # can return at once and must wait, or a short blip spends every miss.
+                if isinstance(exc, errors.FailingListenerError):
+                    continue
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(self.health_check_interval.total_seconds()):
                     await shutdown.wait()
