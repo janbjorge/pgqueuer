@@ -16,18 +16,30 @@
 
 ### Added
 
+- `ListenerMode` with the values `optional` (default), `required` and
+  `disabled`. Pass it as `listener_mode=` to `PgQueuer.run`,
+  `QueueManager.run` or `pgqueuer.run`, or as `pgq run --listener-mode`.
+  `disabled` uses no LISTEN and no health check. The worker then only polls,
+  and a cancel does not reach a job that already runs (#1289).
 - `Queries.channel`, `InMemoryQueries.channel` and the `NotificationChannel`
   protocol. The core reads the channel from the repository. A repository
-  without `channel` still works: the core then reads `qbe.settings.channel`.
+  without `channel` still works: the core then reads `qbe.settings.channel`
+  (#1250).
 - `FencedHeartbeatRepository` and `FencedScheduleRepository` runtime-checkable
   protocols in `pgqueuer.ports.repository`. `Queries` and `InMemoryQueries`
-  satisfy both.
+  satisfy both (#1293).
+- `InsightsService.overview_detail()` returns the overview snapshot with the
+  backlog ages and throughput buckets that it used (#1276).
 
 ### Deprecated
 
+- `shutdown_on_listener_failure` and `pgq run --shutdown-on-listener-failure`.
+  Use `ListenerMode.required` instead of `True`, and `ListenerMode.optional`
+  instead of `False`. Do not pass it together with `listener_mode`. It will be
+  removed in the next major release (#1289).
 - The `driver` argument of `CompletionWatcher`. It now emits a
   `DeprecationWarning`. Pass only `queries=`. It will be removed in the next
-  major release.
+  major release (#1249).
 - Custom repositories whose `update_heartbeat` does not accept the
   `queue_manager_id` keyword argument. `QueueManager` and `HeartbeatBuffer`
   still call `update_heartbeat(job_ids)` without fencing and emit a
@@ -59,24 +71,46 @@
   before they read (#1282).
 - `JobStatusLogBuffer` and `HeartbeatBuffer` run one flush at a time. Before,
   a full buffer started a new flush while another flush ran (#1283).
+- `QueueManager.run` raises `ValueError` for a `heartbeat_timeout` that is not
+  positive. Before, every running job was stale at once, and another worker
+  ran it again (#1254).
+- `CompletionWatcher` removes a cancelled waiter, and sends no status query
+  when no waiter is left (#1278).
 - `SchedulerManager` releases a schedule only when its `updated` value is the
   one it fetched. Before, a scheduler could release a schedule that another
   scheduler had taken over (#1281).
 - A schedule heartbeat no longer changes `updated` (#1281).
+- `SchedulerManager` waits at most 10 seconds for a schedule release. Before,
+  a release that did not end blocked the shutdown (#1284).
 - `SchedulerManager` retries a failed schedule poll. Three failed polls in a
   row end the run (#1281).
 - `SchedulerManager` with no registered schedules sends no schedule queries
   (#1281).
+- The dashboard overview chart counts the jobs of its oldest time bucket. The
+  overview and the entrypoint statistics read the throughput once (#1276).
 
 ### Changed
 
 Upgrade notes. Read these before you upgrade:
 
+- **Breaking:** the `pgqueuer[sentry]` extra requires `sentry-sdk>=3.0.0`.
+  `SentryTracing` uses the v3 span API, and a failed job has the status
+  `error`, not `internal_error` (#1296).
 - **Breaking:** a sync schedule handler raises `TypeError` at registration.
   Define it with `async def`. Wrap blocking code in `asyncio.to_thread()`
   (#1281).
 - **Breaking:** `pgq failed --json` prints compact UTF-8 JSON, as the other
   report commands do (#1275).
+- `pgq upgrade` drops the unused indexes `pgqueuer_priority_id_id1_idx` and
+  `pgqueuer_updated_id_id1_idx` (#1277).
+- `pgq upgrade` rebuilds `pgqueuer_log_status` as an index of `exception` rows
+  only. The build blocks writes to the log table, for a time that scales with
+  row count. Prefer a maintenance window (#1277).
+- The script from `pgq sql upgrade` folds split statistics buckets only when
+  their unique index is missing or differs (#1277).
+- Internal: LISTEN/NOTIFY handling moved from `QueueManager` to
+  `pgqueuer.core.listeners.QueueListener`.
+  `listeners.default_event_router` is removed (#1291).
 
 ---
 
