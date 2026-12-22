@@ -38,6 +38,11 @@ class TestAsyncpgConnectKwargs:
         kwargs = connections._asyncpg_connect_kwargs(ConnectionSettings())
         assert kwargs == {"timeout": 3.0}
 
+    def test_pgconnect_timeout_zero_means_no_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PGCONNECT_TIMEOUT", "0")
+        kwargs = connections._asyncpg_connect_kwargs(ConnectionSettings())
+        assert kwargs == {"timeout": 1e9}
+
 
 @pytest.mark.usefixtures("clean_connection_env")
 class TestPsycopgConnectKwargs:
