@@ -1584,7 +1584,7 @@ requires-dist = [
     { name = "opentelemetry-api", marker = "extra == 'opentelemetry'", specifier = ">=1.20.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'opentelemetry'", specifier = ">=1.20.0" },
     { name = "opentelemetry-semantic-conventions", marker = "extra == 'opentelemetry'", specifier = ">=0.41b0" },
-    { name = "psycopg", marker = "extra == 'psycopg'", specifier = ">=3.2.0" },
+    { name = "psycopg", marker = "extra == 'psycopg'", specifier = ">=3.2.4" },
     { name = "psycopg-pool", marker = "extra == 'psycopg'", specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pydantic-settings", specifier = ">=2.6.1" },
