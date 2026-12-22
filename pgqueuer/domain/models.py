@@ -363,11 +363,15 @@ class TracebackRecord(BaseModel):
         job_id: JobId,
         additional_context: dict[str, object] | None = None,
     ) -> TracebackRecord:
+        try:
+            message = str(exc)
+        except Exception:  # noqa: BLE001 - user code; the job must still be logged
+            message = "<exception str() failed>"
         return cls(
             job_id=job_id,
             timestamp=utc_now(),
             exception_type=exc.__class__.__name__,
-            exception_message=str(exc),
+            exception_message=message,
             traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
             additional_context=additional_context,
         )

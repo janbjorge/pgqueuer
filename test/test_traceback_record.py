@@ -125,3 +125,13 @@ async def test_lone_surrogate_does_not_hold_back_the_job_end(
         "exception",
     ]
     assert qm.unwritten_job_logs == []
+
+
+def test_exception_whose_str_raises_still_makes_a_record() -> None:
+    class BrokenError(Exception):
+        def __str__(self) -> str:
+            raise AttributeError("no such field")
+
+    record = TracebackRecord.from_exception(BrokenError(), JobId(1))
+
+    assert record.exception_message == "<exception str() failed>"
