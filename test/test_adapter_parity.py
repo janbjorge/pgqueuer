@@ -333,6 +333,18 @@ async def test_dedupe_conflict_consumes_job_id(
     assert await id_gap(memory, conflict) == await id_gap(postgres, conflict)
 
 
+async def test_worker_budget_counts_only_requested_entrypoints(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> list[str]:
+        await q.enqueue(["other", "ep"], [None, None], [0, 0])
+        other = {QueueEntrypoint("other"): EntrypointExecutionParameter(0)}
+        await q.dequeue(1, other, owner(), 1, timeout())
+        return [str(job.entrypoint) for job in await q.dequeue(1, ep(), owner(), 1, timeout())]
+
+    assert await run(memory) == await run(postgres) == ["ep"]
+
+
 async def test_requeue_keeps_dedupe_key(apgdriver: AsyncpgDriver) -> None:
     memory, postgres = pair(apgdriver)
 

@@ -77,11 +77,6 @@ class QueueSizeGroup(NamedTuple):
     status: JOB_STATUS
 
 
-class PickedCounts(NamedTuple):
-    per_entrypoint: dict[QueueEntrypoint, int]
-    total: int
-
-
 class InsertOutcome(NamedTuple):
     job_id: JobId | None
     row: JobRow | None
@@ -234,7 +229,6 @@ class JobTable:
     next_id: int = 1
     ready: dict[QueueEntrypoint, ReadyLane] = dataclasses.field(default_factory=dict)
     picked: dict[int, JobRow] = dataclasses.field(default_factory=dict)
-    picked_by_manager: dict[QueueManagerId, int] = dataclasses.field(default_factory=dict)
     picked_by_entrypoint: dict[QueueEntrypoint, int] = dataclasses.field(default_factory=dict)
 
     def insert(
@@ -348,28 +342,30 @@ class JobTable:
             self.ready[entrypoint] = ready
         return ready
 
-    def picked_counts(
+    def live_picks(
         self,
         queue_manager_id: QueueManagerId,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-    ) -> PickedCounts:
-        per_entrypoint = {
-            entrypoint: count
-            for entrypoint, count in self.picked_by_entrypoint.items()
-            if entrypoint in entrypoints and count > 0
-        }
-        return PickedCounts(per_entrypoint, self.picked_by_manager.get(queue_manager_id, 0))
+        heartbeat_timeout: timedelta,
+        now: datetime,
+    ) -> int:
+        """This worker's picked jobs, counted as in the SQL ``worker_load``."""
+        return sum(
+            row.queue_manager_id == queue_manager_id
+            and row.entrypoint in entrypoints
+            and now - row.heartbeat < heartbeat_timeout
+            for row in self.picked.values()
+        )
 
     def take(
         self,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-        picked_per_entrypoint: dict[QueueEntrypoint, int],
         remaining: int,
         queue_manager_id: QueueManagerId,
         heartbeat_timeout: timedelta,
         now: datetime,
     ) -> list[JobRow]:
-        fresh = self.due_jobs(entrypoints, picked_per_entrypoint, remaining, now)
+        fresh = self.due_jobs(entrypoints, remaining, now)
         stale = self.stale_picks(entrypoints, heartbeat_timeout, now)
         # Stale picks transfer an existing claim, so they skip the per-entrypoint cap.
         merged = sorted([*fresh, *stale], key=queue_order)
@@ -380,13 +376,12 @@ class JobTable:
     def due_jobs(
         self,
         entrypoints: dict[QueueEntrypoint, EntrypointExecutionParameter],
-        picked_per_entrypoint: dict[QueueEntrypoint, int],
         remaining: int,
         now: datetime,
     ) -> list[JobRow]:
         chosen: list[JobRow] = []
         for entrypoint, params in entrypoints.items():
-            cap = fresh_cap(params, picked_per_entrypoint.get(entrypoint, 0), remaining)
+            cap = fresh_cap(params, self.picked_by_entrypoint.get(entrypoint, 0), remaining)
             if cap <= 0:
                 continue
             lane = self.ready.get(entrypoint)
@@ -413,19 +408,9 @@ class JobTable:
         now: datetime,
     ) -> None:
         for row in selected:
-            if row.status == "picked":
-                previous = row.queue_manager_id
-                if previous is not None and previous != queue_manager_id:
-                    self.picked_by_manager[previous] -= 1
-                    self.picked_by_manager[queue_manager_id] = (
-                        self.picked_by_manager.get(queue_manager_id, 0) + 1
-                    )
-            else:
+            if row.status != "picked":
                 self.picked_by_entrypoint[row.entrypoint] = (
                     self.picked_by_entrypoint.get(row.entrypoint, 0) + 1
-                )
-                self.picked_by_manager[queue_manager_id] = (
-                    self.picked_by_manager.get(queue_manager_id, 0) + 1
                 )
                 self.lane(row.entrypoint).retire(row)
                 self.picked[row.id] = row
@@ -437,8 +422,6 @@ class JobTable:
     def release(self, row: JobRow) -> None:
         if row.status != "picked":
             return
-        if row.queue_manager_id is not None:
-            self.picked_by_manager[row.queue_manager_id] -= 1
         self.picked_by_entrypoint[row.entrypoint] -= 1
         self.picked.pop(row.id, None)
 
@@ -543,7 +526,6 @@ class JobTable:
             self.dedupe.clear()
             self.ready.clear()
             self.picked.clear()
-            self.picked_by_manager.clear()
             self.picked_by_entrypoint.clear()
             return []
         removed = [row for row in self.rows.values() if row.entrypoint in entrypoints]
