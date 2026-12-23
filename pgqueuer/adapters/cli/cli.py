@@ -301,7 +301,6 @@ def install(
 ) -> None:
     config = app_config(ctx)
     durability = config.settings.durability if durability is None else durability
-    settings = config.settings.model_copy(update={"durability": durability})
 
     async def install_if_absent(q: queries.Queries) -> bool:
         if await q.schema_is_installed():
@@ -311,7 +310,7 @@ def install(
 
     if not with_queries(ctx, install_if_absent):
         typer.secho(
-            f"PgQueuer is already installed ({located(settings)}). "
+            f"PgQueuer is already installed ({located(config.settings)}). "
             "Run 'pgq upgrade' to bring it up to date.",
             err=True,
         )
