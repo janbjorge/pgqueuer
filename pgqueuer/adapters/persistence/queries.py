@@ -60,6 +60,12 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     return is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
 
 
+async def exists(driver: Driver, query: str, *names: str) -> bool:
+    """Run a ``SELECT EXISTS`` catalog probe for *names*."""
+    (row,) = await driver.fetch(query, *names)
+    return cell(row, "exists", bool)
+
+
 def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
     """Serialize *event* as NOTIFY payloads that each hold as many of its ids as fit."""
     # Each id adds its JSON width and one comma. The first id of a payload has no comma.
@@ -254,23 +260,11 @@ class Queries:
 
     async def table_has_column(self, table: str, column: str) -> bool:
         """Return True if *column* exists on *table*."""
-        rows = await self.driver.fetch(
-            self.qbe.build_table_has_column_query(),
-            table,
-            column,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_table_has_column_query(), table, column)
 
     async def table_has_index(self, table: str, index: str) -> bool:
         """Return True if *index* exists on *table*."""
-        rows = await self.driver.fetch(
-            self.qbe.build_table_has_index_query(),
-            table,
-            index,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_table_has_index_query(), table, index)
 
     async def has_user_defined_enum(self, key: str, enum: str) -> bool:
         """Check if a value exists in a user-defined ENUM type."""
@@ -278,28 +272,13 @@ class Queries:
         return (key, enum) in {(row["enumlabel"], row["typname"]) for row in rows}
 
     async def has_table(self, table: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_table_query(),
-            table,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_table_query(), table)
 
     async def has_function(self, function: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_function_query(),
-            function,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_function_query(), function)
 
     async def has_trigger(self, trigger: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_trigger_query(),
-            trigger,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_trigger_query(), trigger)
 
     async def dequeue(
         self,
