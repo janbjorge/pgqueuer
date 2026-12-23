@@ -448,12 +448,7 @@ class JobTable:
     def claim_requeue(self, ids: list[JobId]) -> list[JobRow]:
         claimed: set[str] = set()
         pending: list[JobRow] = []
-        seen: set[int] = set()
-        for raw_id in ids:
-            job_id = int(raw_id)
-            if job_id in seen:
-                continue
-            seen.add(job_id)
+        for job_id in dict.fromkeys(map(int, ids)):
             row = self.rows.get(job_id)
             if row is None or row.status != "failed":
                 continue
