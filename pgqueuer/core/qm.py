@@ -295,32 +295,29 @@ class QueueManager:
             await self.queries.verify_schema()
             return
 
-        for table in (
-            self.queries.qbe.settings.queue_table,
-            self.queries.qbe.settings.statistics_table,
-        ):
+        settings = self.queries.qbe.settings
+        for table in (settings.queue_table, settings.statistics_table):
             if not (await self.queries.has_table(table)):
                 raise RuntimeError(
                     f"The required table '{table}' is missing. "
                     f"Please run 'pgq install' to set up the necessary tables."
                 )
 
-        if not (await self.queries.has_table(self.queries.qbe.settings.queue_table_log)):
+        if not (await self.queries.has_table(settings.queue_table_log)):
             raise RuntimeError(
-                f"The {self.queries.qbe.settings.queue_table_log} table is missing "
-                "please run 'pgq upgrade'"
+                f"The {settings.queue_table_log} table is missing please run 'pgq upgrade'"
             )
 
         for table, column in (
-            (self.queries.qbe.settings.queue_table, "updated"),
-            (self.queries.qbe.settings.queue_table, "heartbeat"),
-            (self.queries.qbe.settings.queue_table, "queue_manager_id"),
-            (self.queries.qbe.settings.queue_table, "execute_after"),
-            (self.queries.qbe.settings.queue_table, "headers"),
-            (self.queries.qbe.settings.queue_table, "attempts"),
-            (self.queries.qbe.settings.queue_table, "slot"),
-            (self.queries.qbe.settings.queue_table, "cancel_requested"),
-            (self.queries.qbe.settings.queue_table_log, "traceback"),
+            (settings.queue_table, "updated"),
+            (settings.queue_table, "heartbeat"),
+            (settings.queue_table, "queue_manager_id"),
+            (settings.queue_table, "execute_after"),
+            (settings.queue_table, "headers"),
+            (settings.queue_table, "attempts"),
+            (settings.queue_table, "slot"),
+            (settings.queue_table, "cancel_requested"),
+            (settings.queue_table_log, "traceback"),
         ):
             if not (await self.queries.table_has_column(table, column)):
                 raise RuntimeError(
@@ -328,24 +325,16 @@ class QueueManager:
                     f"Please run 'pgq upgrade' to ensure all schema changes are applied."
                 )
 
-        for key, enum in (
-            ("canceled", self.queries.qbe.settings.queue_status_type),
-            ("failed", self.queries.qbe.settings.queue_status_type),
-        ):
+        enum = settings.queue_status_type
+        for key in ("canceled", "failed"):
             if not (await self.queries.has_user_defined_enum(key, enum)):
                 raise RuntimeError(
                     f"The {enum} is missing the '{key}' type, please run 'pgq upgrade'"
                 )
 
         for table, index in (
-            (
-                self.queries.qbe.settings.queue_table_log,
-                f"{self.queries.qbe.settings.queue_table_log}_job_id_status",
-            ),
-            (
-                self.queries.qbe.settings.queue_table,
-                f"{self.queries.qbe.settings.queue_table}_picked_slot_idx",
-            ),
+            (settings.queue_table_log, f"{settings.queue_table_log}_job_id_status"),
+            (settings.queue_table, f"{settings.queue_table}_picked_slot_idx"),
         ):
             if not (await self.queries.table_has_index(table, index)):
                 raise RuntimeError(
@@ -353,15 +342,15 @@ class QueueManager:
                     f"Please run 'pgq upgrade' to ensure all schema changes are applied."
                 )
 
-        if not (await self.queries.has_function(self.queries.qbe.settings.function)):
+        if not (await self.queries.has_function(settings.function)):
             raise RuntimeError(
-                f"The required function '{self.queries.qbe.settings.function}' is missing. "
+                f"The required function '{settings.function}' is missing. "
                 f"Please run 'pgq upgrade' to ensure all schema changes are applied."
             )
 
-        if not (await self.queries.has_trigger(self.queries.qbe.settings.trigger)):
+        if not (await self.queries.has_trigger(settings.trigger)):
             raise RuntimeError(
-                f"The required trigger '{self.queries.qbe.settings.trigger}' is missing. "
+                f"The required trigger '{settings.trigger}' is missing. "
                 f"Please run 'pgq upgrade' to ensure all schema changes are applied."
             )
 
