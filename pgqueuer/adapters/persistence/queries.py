@@ -679,13 +679,11 @@ class Queries:
         expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
     ) -> None:
         id_list = list(ids)
-        updated_list = [
-            expected_updated.get(sid) if expected_updated is not None else None for sid in id_list
-        ]
+        expected = expected_updated or {}
         await self.driver.execute(
             self.qbs.build_set_schedule_queued_query(),
             id_list,
-            updated_list,
+            [expected.get(sid) for sid in id_list],
         )
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None:
