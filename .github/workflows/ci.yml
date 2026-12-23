@@ -7,7 +7,7 @@ on:
 # A new push to a PR cancels that PR's in-flight run. Pushes to main
 # fall back to the unique run_id, so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 env:
   UV_VERSION: "0.13.13"
