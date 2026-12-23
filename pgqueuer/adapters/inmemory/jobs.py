@@ -195,9 +195,8 @@ class DedupeIndex:
         self.key_by_job[job_id] = key
 
     def forget(self, job_id: int) -> None:
-        key = self.key_by_job.pop(job_id, None)
-        if key is not None and self.index.get(key) == job_id:
-            self.index.pop(key, None)
+        self.unindex(job_id)
+        self.key_by_job.pop(job_id, None)
 
     def unindex(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
@@ -206,11 +205,8 @@ class DedupeIndex:
 
     def restore(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
-        if key is None:
-            return
-        holder = self.index.get(key)
-        if holder is None or holder == job_id:
-            self.index[key] = job_id
+        if key is not None:
+            self.index.setdefault(key, job_id)
 
     def clear(self) -> None:
         self.index.clear()
