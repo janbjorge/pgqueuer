@@ -59,6 +59,19 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     return is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
 
 
+def enqueued_ids(
+    rows: list[dict[str, object]],
+    count: int,
+    on_conflict: types.OnConflict,
+) -> list[types.JobId] | list[types.JobId | None]:
+    """Read the ids from the enqueue *rows*; "skip" keeps one entry for each of *count* inputs."""
+    if on_conflict == "skip":
+        return query_helpers.scatter_ids_by_ordinal(rows, count)
+    if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
+        return [types.JobId(cell(row, "id", int)) for row in rows]
+    assert_never(on_conflict)
+
+
 async def exists(driver: Driver, query: str, *names: str) -> bool:
     """Run a ``SELECT EXISTS`` catalog probe for *names*."""
     (row,) = await driver.fetch(query, *names)
@@ -404,11 +417,7 @@ class Queries:
                 [to_json(x).decode() for x in normed_params.headers],
             )
 
-        if on_conflict == "skip":
-            return query_helpers.scatter_ids_by_ordinal(rows, len(normed_params.entrypoint))
-        if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
-            return [types.JobId(cell(row, "id", int)) for row in rows]
-        assert_never(on_conflict)
+        return enqueued_ids(rows, len(normed_params.entrypoint), on_conflict)
 
     async def queued_work(self, entrypoints: list[QueueEntrypoint]) -> int:
         rows = await self.driver.fetch(self.qbq.build_has_queued_work(), entrypoints)
@@ -993,11 +1002,7 @@ class SyncQueries:
                 [to_json(x).decode() for x in normed_params.headers],
             )
 
-        if on_conflict == "skip":
-            return query_helpers.scatter_ids_by_ordinal(rows, len(normed_params.entrypoint))
-        if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
-            return [types.JobId(cell(row, "id", int)) for row in rows]
-        assert_never(on_conflict)
+        return enqueued_ids(rows, len(normed_params.entrypoint), on_conflict)
 
     def queue_size(self) -> list[models.QueueStatistics]:
         """Per-(entrypoint, priority, status) queue counts."""
