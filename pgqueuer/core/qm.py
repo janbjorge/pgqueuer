@@ -257,10 +257,8 @@ class QueueManager:
         """Yield ready jobs one at a time, respecting per-entrypoint and global limits."""
         while not self.shutdown.is_set():
             entrypoints = {
-                x: EntrypointExecutionParameter(
-                    concurrency_limit=self.entrypoint_registry[x].parameters.concurrency_limit,
-                )
-                for x in self.entrypoint_registry
+                name: EntrypointExecutionParameter(executor.parameters.concurrency_limit)
+                for name, executor in self.entrypoint_registry.items()
             }
 
             size = batch_size
@@ -271,15 +269,14 @@ class QueueManager:
                 if size < 1:
                     break
 
-            if not (
-                jobs := await self.queries.dequeue(
-                    batch_size=size,
-                    entrypoints=entrypoints,
-                    queue_manager_id=self.queue_manager_id,
-                    global_concurrency_limit=global_concurrency_limit,
-                    heartbeat_timeout=heartbeat_timeout,
-                )
-            ):
+            jobs = await self.queries.dequeue(
+                batch_size=size,
+                entrypoints=entrypoints,
+                queue_manager_id=self.queue_manager_id,
+                global_concurrency_limit=global_concurrency_limit,
+                heartbeat_timeout=heartbeat_timeout,
+            )
+            if not jobs:
                 break
 
             for job in jobs:
