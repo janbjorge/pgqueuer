@@ -242,8 +242,13 @@ class JobTable:
         created: list[JobRow] = []
         # An unrepresentable time fails the whole batch before a row is added, as in PostgreSQL.
         due = [now + delay for delay in normed.execute_after]
-        for index in range(len(normed.entrypoint)):
-            outcome = self.insert_one(normed, index, on_conflict, now, due[index])
+        for index, execute_after in enumerate(due):
+            key = normed.dedupe_key[index]
+            holder = None if key is None else self.dedupe.holder(key)
+            if holder is None:
+                outcome = self.append_job(normed, index, now, key, execute_after)
+            else:
+                outcome = self.resolve_conflict(normed, index, on_conflict, holder)
             ids.append(outcome.job_id)
             if outcome.row is not None:
                 created.append(outcome.row)
@@ -263,20 +268,6 @@ class JobTable:
             reject_repeated_dedupe_keys(normed.dedupe_key)
             return
         assert_never(on_conflict)
-
-    def insert_one(
-        self,
-        normed: NormedEnqueueParam,
-        index: int,
-        on_conflict: OnConflict,
-        now: datetime,
-        execute_after: datetime,
-    ) -> InsertOutcome:
-        key = normed.dedupe_key[index]
-        holder = None if key is None else self.dedupe.holder(key)
-        if holder is not None:
-            return self.resolve_conflict(normed, index, on_conflict, holder)
-        return self.append_job(normed, index, now, key, execute_after)
 
     def resolve_conflict(
         self,
