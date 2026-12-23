@@ -140,11 +140,8 @@ class ReadyLane:
         while index < limit and len(chosen) < cap:
             entry = self.jobs[index]
             index += 1
-            if not self.pending(entry):
-                continue
-            if not entry.row.due(now):
-                continue
-            chosen.append(entry.row)
+            if self.pending(entry) and entry.row.due(now):
+                chosen.append(entry.row)
         # A deferred row at the cursor must not pin finished rows behind it.
         if index - self.head > len(chosen) and index - self.head > 32:
             self.rebuild()
