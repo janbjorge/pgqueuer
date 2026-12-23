@@ -25,6 +25,7 @@ from pgqueuer.adapters.persistence import (
     sqlstate,
 )
 from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
+from pgqueuer.adapters.persistence.sqlstate import is_unique_violation
 from pgqueuer.domain import errors, models, types
 from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.schema import model as models_schema
@@ -35,11 +36,6 @@ from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback, SyncDriver
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
-
-
-def is_unique_violation(exc: Exception) -> bool:
-    """Return True if *exc* is a unique-constraint violation from the driver."""
-    return sqlstate.is_unique_violation(exc)
 
 
 @contextmanager
@@ -61,7 +57,7 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     """
     if sqlstate.is_deadlock_detected(exc):
         return True
-    return sqlstate.is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
+    return is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
 
 
 def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
