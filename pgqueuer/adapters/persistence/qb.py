@@ -775,10 +775,14 @@ class QueryQueueBuilder:
         return f"SELECT * FROM {self.qualified.queue_table} WHERE id = $1::bigint"
 
     def build_job_log_history_query(self) -> str:
-        return f"""SELECT * FROM {self.qualified.queue_table_log}
-        WHERE job_id = $1::bigint
+        # The newest rows, so a job with many retries still shows how it ended.
+        return f"""SELECT * FROM (
+            SELECT * FROM {self.qualified.queue_table_log}
+            WHERE job_id = $1::bigint
+            ORDER BY created DESC, id DESC
+            LIMIT $2
+        ) AS newest
         ORDER BY created ASC, id ASC
-        LIMIT $2
         """
 
     def build_unaggregated_log_count_query(self) -> str:

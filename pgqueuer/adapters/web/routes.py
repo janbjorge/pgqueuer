@@ -45,14 +45,14 @@ from pgqueuer.core.insights import (
 from pgqueuer.domain import errors, models, types
 
 # Bounds keep a hostile number out of int8, OFFSET and timedelta, which fail with a 500.
-JobIdParam = Annotated[int, PathParam(le=2**63 - 1)]
+JobIdParam = Annotated[int, PathParam(ge=0, le=2**63 - 1)]
 CountParam = Annotated[int, Query(le=2**31 - 1)]
 # PostgreSQL text cannot hold NUL.
 TextParam = Annotated[str, Query(pattern=r"^[^\x00]*$")]
 
 
 # Not a Form() parameter: that needs python-multipart just to build the router.
-requeue_ids = TypeAdapter(list[Annotated[int, Field(le=2**63 - 1)]])
+requeue_ids = TypeAdapter(list[Annotated[int, Field(ge=0, le=2**63 - 1)]])
 
 
 def static_media_type(filename: str) -> str | None:
@@ -459,7 +459,8 @@ def create_web_router(  # noqa: C901, PLR0915 - registers every route
         """Jump box in the header: numeric input lands on the job detail page."""
         target = id.strip()
         # isdecimal, not isdigit: isdigit accepts superscripts like "²" that int() rejects
-        if target.isdecimal():
+        # An int8 has at most 19 digits, and int() rejects a number with thousands of digits
+        if target.isdecimal() and len(target) <= 19:
             return RedirectResponse(request.url_for("job_detail", job_id=int(target)))
         return RedirectResponse(request.url_for("jobs"))
 
