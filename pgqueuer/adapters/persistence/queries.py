@@ -24,7 +24,7 @@ from pgqueuer.adapters.persistence import (
     schema_plan,
     sqlstate,
 )
-from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
+from pgqueuer.adapters.persistence.query_helpers import cell
 from pgqueuer.adapters.persistence.sqlstate import is_unique_violation
 from pgqueuer.domain import errors, models, types
 from pgqueuer.domain.payload import EnqueuePayload
@@ -32,7 +32,6 @@ from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import CronEntrypoint, HealthCheckId, QueueEntrypoint, QueueManagerId
-from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback, SyncDriver
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
@@ -389,14 +388,7 @@ class Queries:
         normed_params = query_helpers.normalize_enqueue_params(
             entrypoint, payload, priority, execute_after, dedupe_key, headers
         )
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
-            normed_params.headers = list(
-                merge_tracing_headers(
-                    normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
-                )
-            )
+        query_helpers.add_tracing_headers(normed_params, self.tracer)
 
         if on_conflict == "update_priority":
             query_helpers.reject_repeated_dedupe_keys(normed_params.dedupe_key)
@@ -985,15 +977,7 @@ class SyncQueries:
             dedupe_key,
             headers,
         )
-
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
-            normed_params.headers = list(
-                merge_tracing_headers(
-                    normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
-                )
-            )
+        query_helpers.add_tracing_headers(normed_params, self.tracer)
 
         if on_conflict == "update_priority":
             query_helpers.reject_repeated_dedupe_keys(normed_params.dedupe_key)
