@@ -10,7 +10,7 @@ from typing import Any
 import anyio
 import pytest
 
-from pgqueuer.adapters.inmemory import InMemoryQueries
+from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.applications import PgQueuer
 from pgqueuer.core.executors import (
     DatabaseRetryEntrypointExecutor,
@@ -44,6 +44,40 @@ def test_retry_requested_default_delay() -> None:
 def test_retry_requested_is_retry_exception() -> None:
     exc = RetryRequested()
     assert isinstance(exc, RetryException)
+
+
+# ---------------------------------------------------------------------------
+# Values that no retry write accepts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("delay", [timedelta.max, timedelta.min])
+async def test_extreme_retry_delay_can_be_written(
+    apgdriver: AsyncpgDriver,
+    delay: timedelta,
+) -> None:
+    """The worker repeats a failed retry write, so an unwritable delay never ends."""
+    for queries in (InMemoryQueries(driver=InMemoryDriver()), Queries(apgdriver)):
+        (job_id,) = await queries.enqueue("ep", None)
+        (job,) = await queries.dequeue(
+            1,
+            {QueueEntrypoint("ep"): EntrypointExecutionParameter(0)},
+            QueueManagerId(uuid.uuid4()),
+            None,
+            timedelta(seconds=30),
+        )
+
+        await queries.retry_job(job, RetryRequested(delay=delay).delay, None)
+
+        row = await queries.queue_job_by_id(job_id)
+        assert row is not None
+        assert (row.status, row.attempts) == ("queued", 1)
+
+
+def test_retry_reason_is_text() -> None:
+    """An exception given as the reason must not make the log record unwritable."""
+    reason: Any = ValueError("rate limited")
+    assert RetryRequested(reason=reason).reason == "rate limited"
 
 
 # ---------------------------------------------------------------------------

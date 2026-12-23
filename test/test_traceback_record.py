@@ -135,3 +135,22 @@ def test_exception_whose_str_raises_still_makes_a_record() -> None:
     record = TracebackRecord.from_exception(BrokenError(), JobId(1))
 
     assert record.exception_message == "<exception str() failed>"
+
+
+def test_exception_that_cannot_be_formatted_still_makes_a_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Python cannot format, for example, a SyntaxError whose offset is not a number."""
+
+    def raising(*_: object) -> list[str]:
+        raise TypeError("'>' not supported")
+
+    # Logfire replaces this function with one that never raises, so make it raise here.
+    monkeypatch.setattr("traceback.format_exception", raising)
+    try:
+        raise SyntaxError("bad template")
+    except SyntaxError as exc:
+        record = TracebackRecord.from_exception(exc, JobId(1))
+
+    assert record.exception_type == "SyntaxError"
+    assert "test_exception_that_cannot_be_formatted_still_makes_a_record" in record.traceback
