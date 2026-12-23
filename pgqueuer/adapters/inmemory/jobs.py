@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+from collections import Counter
 from datetime import datetime, timedelta
 from typing import NamedTuple, assert_never, get_args
 
@@ -576,10 +577,9 @@ class JobTable:
         return max(min(beats) + heartbeat_timeout - now, timedelta(0))
 
     def queue_size(self) -> list[models.QueueStatistics]:
-        counts: dict[QueueSizeGroup, int] = {}
-        for job in self.rows.values():
-            group = QueueSizeGroup(job.entrypoint, job.priority, job.status)
-            counts[group] = counts.get(group, 0) + 1
+        counts = Counter(
+            QueueSizeGroup(job.entrypoint, job.priority, job.status) for job in self.rows.values()
+        )
         ordered = sorted(
             counts,
             key=lambda group: (
