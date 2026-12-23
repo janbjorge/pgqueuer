@@ -148,11 +148,9 @@ class QueueManager:
         """
         while not self.shutdown.is_set():
             if self.jobs_logged:
-                try:
+                # A failure skips the reset, so the next interval tries again.
+                with suppress(Exception):
                     await self.queries.aggregate_logs()
-                except Exception:  # noqa: BLE001, S110 - retried on the next interval
-                    pass
-                else:
                     self.jobs_logged = 0
             with suppress(TimeoutError):
                 async with asyncio.timeout(interval.total_seconds() * random.uniform(0.8, 1.2)):  # noqa: S311 - timing jitter, not crypto
