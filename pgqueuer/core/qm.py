@@ -628,8 +628,6 @@ class QueueManager:
                 )
             else:
                 return
-            if self.shutdown.is_set():
-                return
             with suppress(TimeoutError):
                 async with asyncio.timeout(pause.total_seconds()):
                     await self.shutdown.wait()
