@@ -251,15 +251,11 @@ class JobTable:
 
     def reject_conflicts(self, normed: NormedEnqueueParam, on_conflict: OnConflict) -> None:
         if on_conflict == "raise":
-            seen: set[str] = set()
-            for key in normed.dedupe_key:
-                if key is None:
-                    continue
-                if self.dedupe.holder(key) is not None or key in seen:
-                    # nextval is not undone when the insert rolls back.
-                    self.next_id += len(normed.entrypoint)
-                    raise errors.DuplicateJobError(normed.dedupe_key)
-                seen.add(key)
+            keys = [key for key in normed.dedupe_key if key is not None]
+            if len(set(keys)) < len(keys) or any(self.dedupe.holder(key) for key in keys):
+                # nextval is not undone when the insert rolls back.
+                self.next_id += len(normed.entrypoint)
+                raise errors.DuplicateJobError(normed.dedupe_key)
             return
         if on_conflict == "skip":
             return
