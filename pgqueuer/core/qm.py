@@ -409,6 +409,23 @@ class QueueManager:
             return max(soonest, self.min_dequeue_poll_interval)
         return dequeue_timeout
 
+    async def flush_job_ends(
+        self,
+        jbuff: buffers.JobStatusLogBuffer,
+        task_manager: tm.TaskManager,
+    ) -> set[asyncio.Task[object]]:
+        """Write the buffered job ends if the next checks need them. Return the running tasks."""
+        # Read first: a job end is then either in the buffer, or wakes a wait on this set.
+        running = set(task_manager.tasks)
+        # A buffered end holds a concurrency slot. With no task left, no end can wake the wait.
+        limited = any(
+            executor.parameters.concurrency_limit > 0
+            for executor in self.entrypoint_registry.values()
+        )
+        if limited or not running:
+            await jbuff.flush()
+        return running
+
     @asynccontextmanager
     async def mark_draining_on_exit(self) -> AsyncGenerator[None, None]:
         """Set ``draining`` when the run loop leaves, before the running jobs finish."""
@@ -516,8 +533,8 @@ class QueueManager:
             self.mark_draining_on_exit(),
         ):
 
-            async def poll() -> timedelta:
-                """Start the jobs that are ready. Return the wait before the next poll."""
+            async def poll() -> tuple[timedelta, set[asyncio.Task[object]]]:
+                """Start the jobs that are ready. Return the wait and the tasks that can end it."""
                 self.unmatched_cancels.clear()
                 async for job in self.fetch_jobs(
                     batch_size, max_concurrent_tasks, heartbeat_timeout
@@ -537,15 +554,23 @@ class QueueManager:
                     task.add_done_callback(functools.partial(self.forget_job, job.id, context))
                     task_manager.add(task)
 
+                # Without a listener no NOTIFY reports a job end, so drain mode waits on the tasks.
+                in_flight: set[asyncio.Task[object]] = (
+                    await self.flush_job_ends(jbuff, task_manager)
+                    if not listener_policy.use_listener and mode is types.QueueExecutionMode.drain
+                    else set()
+                )
+
                 # NOTIFY follows commit, so the checks below already see what drained events signal.
                 self.listener.drain_events()
                 await self._maybe_drain_shutdown(mode, task_manager)
-                return await self._effective_dequeue_timeout(
+                timeout = await self._effective_dequeue_timeout(
                     dequeue_timeout,
                     max_concurrent_tasks,
                     len(task_manager.tasks),
                     heartbeat_timeout,
                 )
+                return timeout, in_flight
 
             base_wake_on: set[asyncio.Task[object]] = {shutdown_task}
             if health.wake_task is not None:
@@ -554,7 +579,7 @@ class QueueManager:
             poll_failures = 0
             while not self.shutdown.is_set():
                 try:
-                    timeout = await poll()
+                    timeout, in_flight = await poll()
                 except Exception:
                     # One failed query is not a dead connection: three in a row end the run.
                     poll_failures += 1
@@ -562,16 +587,12 @@ class QueueManager:
                         raise
                     logconfig.logger.warning("Poll %d/3 failed.", poll_failures, exc_info=True)
                     timeout = min(dequeue_timeout, timedelta(seconds=poll_failures))
+                    in_flight = set()
                 else:
                     poll_failures = 0
                 await health.raise_if_failed()
 
-                wake_on = (
-                    base_wake_on | task_manager.tasks
-                    if not listener_policy.use_listener and mode is types.QueueExecutionMode.drain
-                    else base_wake_on
-                )
-                await self.listener.wait(timeout, wake_on=wake_on)
+                await self.listener.wait(timeout, wake_on=base_wake_on | in_flight)
 
     async def write_job_ends(self, logs: list[buffers.JobLogEntry]) -> None:
         """Write *logs* through this manager's queries."""

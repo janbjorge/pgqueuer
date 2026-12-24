@@ -40,6 +40,9 @@
   A deadlock is still possible with
   `enqueue(on_conflict="update_priority")`, and in rare cases with the claim
   of an entrypoint that has a concurrency limit.
+- Drain mode with `listener_mode=disabled` continues when one of its own jobs
+  ends. Before, it could wait for the full `dequeue_timeout`: between two jobs
+  of an entrypoint with a concurrency limit, or before it stopped.
 - The docs say that delivery is at-least-once, and that `run()` does not raise
   when a handler fails. The test examples assert on `job_status()`.
 
