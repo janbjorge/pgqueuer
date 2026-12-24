@@ -22,9 +22,8 @@
 
 ### Changed
 
-- `DuplicateJobError` has a message. For an enqueue, it lists the first 10
-  dedupe keys in the call, not only the duplicates, and names
-  `on_conflict='skip'`. Before, it was empty.
+- The message of `DuplicateJobError` is the list of dedupe keys in the call.
+  Before, it was empty.
 
 ### Fixed
 
