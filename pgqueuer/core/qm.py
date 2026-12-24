@@ -143,15 +143,15 @@ class QueueManager:
         this worker hasn't logged a job since the last tick: an idle worker has
         nothing new to fold in, and the advisory lock in ``aggregate_logs`` already
         serializes real work across workers. A failed attempt leaves ``jobs_logged``
-        set so the next tick retries instead of silently dropping the backlog; only
-        success resets it.
+        set so the next tick retries instead of silently dropping the backlog. Success
+        subtracts only the jobs counted before the call; later ones wait for the next tick.
         """
         while not self.shutdown.is_set():
-            if self.jobs_logged:
-                # A failure skips the reset, so the next interval tries again.
+            if logged := self.jobs_logged:
+                # A failure skips the subtraction, so the next interval tries again.
                 with suppress(Exception):
                     await self.queries.aggregate_logs()
-                    self.jobs_logged = 0
+                    self.jobs_logged -= logged
             with suppress(TimeoutError):
                 async with asyncio.timeout(interval.total_seconds() * random.uniform(0.8, 1.2)):  # noqa: S311 - timing jitter, not crypto
                     await self.shutdown.wait()
