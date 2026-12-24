@@ -135,15 +135,20 @@ def create_default_queries_factory(
 
     @contextlib.asynccontextmanager
     async def factory() -> AsyncGenerator[queries.Queries, None]:
-        with contextlib.suppress(ImportError):
-            async with connect_asyncpg(dsn=config.pg_dsn or None) as connection:
-                yield queries.Queries(AsyncpgDriver(connection), config.settings)
-            return
-        with contextlib.suppress(ImportError):
-            async with connect_psycopg(dsn=config.pg_dsn or None) as connection:
-                yield queries.Queries(PsycopgDriver(connection), config.settings)
-            return
-        raise RuntimeError("Neither asyncpg nor psycopg could be imported.")
+        dsn = config.pg_dsn or None
+        driver: Driver
+        async with contextlib.AsyncExitStack() as stack:
+            try:
+                driver = AsyncpgDriver(await stack.enter_async_context(connect_asyncpg(dsn=dsn)))
+            except ImportError:
+                try:
+                    driver = PsycopgDriver(
+                        await stack.enter_async_context(connect_psycopg(dsn=dsn))
+                    )
+                except ImportError as e:
+                    raise RuntimeError("Neither asyncpg nor psycopg could be imported.") from e
+            # Outside the try: an ImportError in the command must reach the caller.
+            yield queries.Queries(driver, config.settings)
 
     return factory
 
