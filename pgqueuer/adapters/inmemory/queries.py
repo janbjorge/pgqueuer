@@ -16,7 +16,7 @@ from pgqueuer.adapters.inmemory.logs import LogBook
 from pgqueuer.adapters.inmemory.schedules import ScheduleTable
 from pgqueuer.adapters.persistence import qb
 from pgqueuer.adapters.persistence.query_helpers import (
-    merge_tracing_headers,
+    add_tracing_headers,
     normalize_enqueue_params,
 )
 from pgqueuer.domain import models, types
@@ -34,7 +34,6 @@ from pgqueuer.domain.types import (
     ScheduleId,
     SortOrder,
 )
-from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import NotifyCallback
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
@@ -180,14 +179,7 @@ class InMemoryQueries:
         normed = normalize_enqueue_params(
             entrypoint, payload, priority, execute_after, dedupe_key, headers
         )
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
-            normed.headers = list(
-                merge_tracing_headers(
-                    normed.headers,
-                    active_tracer.trace_publish(normed.entrypoint),
-                )
-            )
+        add_tracing_headers(normed, self.tracer)
         result = self.job_table.insert(normed, on_conflict, utc_now())
         for row in result.created:
             self.logs.append(
@@ -215,18 +207,14 @@ class InMemoryQueries:
             return []
 
         now = utc_now()
-        picked = self.job_table.picked_counts(queue_manager_id, entrypoints)
         remaining = batch_size
         if global_concurrency_limit is not None:
-            # As in SQL: a row of this worker with an expired heartbeat does not count.
-            stale = self.job_table.stale_picks(entrypoints, heartbeat_timeout, now)
-            live = picked.total - sum(row.queue_manager_id == queue_manager_id for row in stale)
+            live = self.job_table.live_picks(queue_manager_id, entrypoints, heartbeat_timeout, now)
             if live >= global_concurrency_limit:
                 return []
             remaining = min(remaining, global_concurrency_limit - live)
         selected = self.job_table.take(
             entrypoints,
-            picked.per_entrypoint,
             remaining,
             queue_manager_id,
             heartbeat_timeout,

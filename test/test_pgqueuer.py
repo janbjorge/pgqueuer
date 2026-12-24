@@ -236,3 +236,11 @@ async def test_pgqueuer_from_psycopg_connection_with_resources(dsn: str) -> None
         assert pgq.qm.resources is custom_resources
     finally:
         await connection.close()
+
+
+async def test_factories_keep_an_empty_resources_mapping() -> None:
+    """The caller can fill the mapping after the call, as with PgQueuer() itself."""
+    resources: dict[str, object] = {}
+
+    assert PgQueuer.in_memory(resources=resources).resources is resources
+    assert PgQueuer.from_asyncpg_connection(Mock(), resources=resources).resources is resources

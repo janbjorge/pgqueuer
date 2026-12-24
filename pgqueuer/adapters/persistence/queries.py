@@ -24,22 +24,17 @@ from pgqueuer.adapters.persistence import (
     schema_plan,
     sqlstate,
 )
-from pgqueuer.adapters.persistence.query_helpers import cell, merge_tracing_headers
+from pgqueuer.adapters.persistence.query_helpers import cell
+from pgqueuer.adapters.persistence.sqlstate import is_unique_violation
 from pgqueuer.domain import errors, models, types
 from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.schema import model as models_schema
 from pgqueuer.domain.schema.declaration import target
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import CronEntrypoint, HealthCheckId, QueueEntrypoint, QueueManagerId
-from pgqueuer.ports import tracing
 from pgqueuer.ports.driver import Driver, ListenerRemover, NotifyCallback, SyncDriver
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.ports.tracing import TracingProtocol
-
-
-def is_unique_violation(exc: Exception) -> bool:
-    """Return True if *exc* is a unique-constraint violation from the driver."""
-    return sqlstate.is_unique_violation(exc)
 
 
 @contextmanager
@@ -61,7 +56,26 @@ def lost_capacity_slot_race(exc: Exception, slot_index: str) -> bool:
     """
     if sqlstate.is_deadlock_detected(exc):
         return True
-    return sqlstate.is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
+    return is_unique_violation(exc) and sqlstate.constraint_of(exc) == slot_index
+
+
+def enqueued_ids(
+    rows: list[dict[str, object]],
+    count: int,
+    on_conflict: types.OnConflict,
+) -> list[types.JobId] | list[types.JobId | None]:
+    """Read the ids from the enqueue *rows*; "skip" keeps one entry for each of *count* inputs."""
+    if on_conflict == "skip":
+        return query_helpers.scatter_ids_by_ordinal(rows, count)
+    if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
+        return [types.JobId(cell(row, "id", int)) for row in rows]
+    assert_never(on_conflict)
+
+
+async def exists(driver: Driver, query: str, *names: str) -> bool:
+    """Run a ``SELECT EXISTS`` catalog probe for *names*."""
+    (row,) = await driver.fetch(query, *names)
+    return cell(row, "exists", bool)
 
 
 def cancellation_payloads(event: models.CancellationEvent) -> list[str]:
@@ -258,23 +272,11 @@ class Queries:
 
     async def table_has_column(self, table: str, column: str) -> bool:
         """Return True if *column* exists on *table*."""
-        rows = await self.driver.fetch(
-            self.qbe.build_table_has_column_query(),
-            table,
-            column,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_table_has_column_query(), table, column)
 
     async def table_has_index(self, table: str, index: str) -> bool:
         """Return True if *index* exists on *table*."""
-        rows = await self.driver.fetch(
-            self.qbe.build_table_has_index_query(),
-            table,
-            index,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_table_has_index_query(), table, index)
 
     async def has_user_defined_enum(self, key: str, enum: str) -> bool:
         """Check if a value exists in a user-defined ENUM type."""
@@ -282,28 +284,13 @@ class Queries:
         return (key, enum) in {(row["enumlabel"], row["typname"]) for row in rows}
 
     async def has_table(self, table: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_table_query(),
-            table,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_table_query(), table)
 
     async def has_function(self, function: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_function_query(),
-            function,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_function_query(), function)
 
     async def has_trigger(self, trigger: str) -> bool:
-        rows = await self.driver.fetch(
-            self.qbe.build_has_trigger_query(),
-            trigger,
-        )
-        (row,) = rows
-        return cell(row, "exists", bool)
+        return await exists(self.driver, self.qbe.build_has_trigger_query(), trigger)
 
     async def dequeue(
         self,
@@ -414,14 +401,7 @@ class Queries:
         normed_params = query_helpers.normalize_enqueue_params(
             entrypoint, payload, priority, execute_after, dedupe_key, headers
         )
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
-            normed_params.headers = list(
-                merge_tracing_headers(
-                    normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
-                )
-            )
+        query_helpers.add_tracing_headers(normed_params, self.tracer)
 
         if on_conflict == "update_priority":
             query_helpers.reject_repeated_dedupe_keys(normed_params.dedupe_key)
@@ -437,11 +417,7 @@ class Queries:
                 [to_json(x).decode() for x in normed_params.headers],
             )
 
-        if on_conflict == "skip":
-            return query_helpers.scatter_ids_by_ordinal(rows, len(normed_params.entrypoint))
-        if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
-            return [types.JobId(cell(row, "id", int)) for row in rows]
-        assert_never(on_conflict)
+        return enqueued_ids(rows, len(normed_params.entrypoint), on_conflict)
 
     async def queued_work(self, entrypoints: list[QueueEntrypoint]) -> int:
         rows = await self.driver.fetch(self.qbq.build_has_queued_work(), entrypoints)
@@ -704,13 +680,11 @@ class Queries:
         expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
     ) -> None:
         id_list = list(ids)
-        updated_list = [
-            expected_updated.get(sid) if expected_updated is not None else None for sid in id_list
-        ]
+        expected = expected_updated or {}
         await self.driver.execute(
             self.qbs.build_set_schedule_queued_query(),
             id_list,
-            updated_list,
+            [expected.get(sid) for sid in id_list],
         )
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None:
@@ -1012,15 +986,7 @@ class SyncQueries:
             dedupe_key,
             headers,
         )
-
-        active_tracer = self.tracer or tracing.TRACER.tracer
-        if active_tracer:
-            normed_params.headers = list(
-                merge_tracing_headers(
-                    normed_params.headers,
-                    active_tracer.trace_publish(normed_params.entrypoint),
-                )
-            )
+        query_helpers.add_tracing_headers(normed_params, self.tracer)
 
         if on_conflict == "update_priority":
             query_helpers.reject_repeated_dedupe_keys(normed_params.dedupe_key)
@@ -1036,11 +1002,7 @@ class SyncQueries:
                 [to_json(x).decode() for x in normed_params.headers],
             )
 
-        if on_conflict == "skip":
-            return query_helpers.scatter_ids_by_ordinal(rows, len(normed_params.entrypoint))
-        if on_conflict == "raise" or on_conflict == "update_priority":  # noqa: PLR1714 - mypy narrows ==, not in
-            return [types.JobId(cell(row, "id", int)) for row in rows]
-        assert_never(on_conflict)
+        return enqueued_ids(rows, len(normed_params.entrypoint), on_conflict)
 
     def queue_size(self) -> list[models.QueueStatistics]:
         """Per-(entrypoint, priority, status) queue counts."""

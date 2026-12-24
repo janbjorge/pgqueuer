@@ -150,10 +150,9 @@ class QueryBuilderEnvironment:
             self.qualified.schedules_table: config.schedules_table,
         }
         for table, policy in policies.items():
-            target_unlogged = policy == "UNLOGGED"
-            if live is not None and live.get(table) == target_unlogged:
-                continue
-            yield f"ALTER TABLE {table} SET {'LOGGED' if policy == '' else 'UNLOGGED'};"
+            unlogged = policy == "UNLOGGED"
+            if live is None or live.get(table) != unlogged:
+                yield f"ALTER TABLE {table} SET {'UNLOGGED' if unlogged else 'LOGGED'};"
 
     def build_unlogged_query(self) -> ComposedQuery:
         """Tell if each table is unlogged now, by the name that the ALTER statements use.
