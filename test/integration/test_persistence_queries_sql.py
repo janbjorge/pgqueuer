@@ -299,3 +299,27 @@ async def test_schedule_heartbeat_update_persists_timestamps(
     assert len(after) == 1
     assert after[0].heartbeat > before[0].heartbeat
     assert after[0].updated == before[0].updated
+
+
+async def test_enqueue_takes_dedupe_keys_in_one_order(apgdriver: AsyncpgDriver, dsn: str) -> None:
+    """A call that waits for its first key holds no other key, so it cannot deadlock."""
+    q = Queries(apgdriver)
+    async with (
+        connect_asyncpg(dsn=dsn) as other,
+        asyncio.TaskGroup() as tasks,
+        asyncio.timeout(10),
+    ):
+        async with other.transaction():
+            other_q = Queries(AsyncpgDriver(other))
+            await other_q.enqueue("ep", None, dedupe_key="a")
+            waiting = tasks.create_task(
+                q.enqueue(
+                    ["ep", "ep"], [None, None], [0, 0], dedupe_key=["b", "a"], on_conflict="skip"
+                )
+            )
+            while not await other.fetchval(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)"
+            ):
+                await asyncio.sleep(0.01)
+            await other_q.enqueue("ep", None, dedupe_key="b")
+        assert await waiting == [None, None]

@@ -37,6 +37,8 @@
   of an entrypoint that has a concurrency limit.
 - The docs say that delivery is at-least-once, and that `run()` does not raise
   when a handler fails. The test examples assert on `job_status()`.
+- Two batch `enqueue()` calls that send the same new dedupe keys in a different
+  order do not deadlock.
 
 ---
 
