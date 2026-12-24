@@ -33,6 +33,8 @@ queue until its worker logs the outcome, so it keeps its `concurrency_limit` slo
 its `dedupe_key` while the handler runs. The NOTIFY still asks the handler to stop.
 The request is also stored in the row, in `cancel_requested`. A worker that claims the job
 later, after a crash or a lost NOTIFY, logs it `canceled` and does not run it.
+A NOTIFY that arrives while the worker claims the job does not stop that run. Cancel again
+if the run must stop.
 `requeue_jobs` clears `cancel_requested`, so a requeued job runs.
 Jobs that have already completed are unaffected.
 
