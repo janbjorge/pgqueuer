@@ -7,6 +7,8 @@ from typing import TypeVar
 
 from pgqueuer.domain.payload import EnqueuePayload, encode_payload
 from pgqueuer.domain.types import JobId
+from pgqueuer.ports import tracing
+from pgqueuer.ports.tracing import TracingProtocol
 
 T = TypeVar("T")
 
@@ -141,3 +143,12 @@ def merge_tracing_headers(
             strict=True,
         )
     ]
+
+
+def add_tracing_headers(params: NormedEnqueueParam, tracer: TracingProtocol | None) -> None:
+    """Merge publish headers from *tracer*, else the global tracer, into *params*."""
+    active_tracer = tracer or tracing.TRACER.tracer
+    if active_tracer:
+        params.headers = merge_tracing_headers(
+            params.headers, active_tracer.trace_publish(params.entrypoint)
+        )
