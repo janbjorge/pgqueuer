@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+from collections import Counter
 from datetime import datetime, timedelta
 from typing import NamedTuple, assert_never, get_args
 
@@ -140,11 +141,8 @@ class ReadyLane:
         while index < limit and len(chosen) < cap:
             entry = self.jobs[index]
             index += 1
-            if not self.pending(entry):
-                continue
-            if not entry.row.due(now):
-                continue
-            chosen.append(entry.row)
+            if self.pending(entry) and entry.row.due(now):
+                chosen.append(entry.row)
         # A deferred row at the cursor must not pin finished rows behind it.
         if index - self.head > len(chosen) and index - self.head > 32:
             self.rebuild()
@@ -198,9 +196,8 @@ class DedupeIndex:
         self.key_by_job[job_id] = key
 
     def forget(self, job_id: int) -> None:
-        key = self.key_by_job.pop(job_id, None)
-        if key is not None and self.index.get(key) == job_id:
-            self.index.pop(key, None)
+        self.unindex(job_id)
+        self.key_by_job.pop(job_id, None)
 
     def unindex(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
@@ -209,11 +206,8 @@ class DedupeIndex:
 
     def restore(self, job_id: int) -> None:
         key = self.key_by_job.get(job_id)
-        if key is None:
-            return
-        holder = self.index.get(key)
-        if holder is None or holder == job_id:
-            self.index[key] = job_id
+        if key is not None:
+            self.index.setdefault(key, job_id)
 
     def clear(self) -> None:
         self.index.clear()
@@ -242,8 +236,13 @@ class JobTable:
         created: list[JobRow] = []
         # An unrepresentable time fails the whole batch before a row is added, as in PostgreSQL.
         due = [now + delay for delay in normed.execute_after]
-        for index in range(len(normed.entrypoint)):
-            outcome = self.insert_one(normed, index, on_conflict, now, due[index])
+        for index, execute_after in enumerate(due):
+            key = normed.dedupe_key[index]
+            holder = None if key is None else self.dedupe.holder(key)
+            if holder is None:
+                outcome = self.append_job(normed, index, now, key, execute_after)
+            else:
+                outcome = self.resolve_conflict(normed, index, on_conflict, holder)
             ids.append(outcome.job_id)
             if outcome.row is not None:
                 created.append(outcome.row)
@@ -251,15 +250,11 @@ class JobTable:
 
     def reject_conflicts(self, normed: NormedEnqueueParam, on_conflict: OnConflict) -> None:
         if on_conflict == "raise":
-            seen: set[str] = set()
-            for key in normed.dedupe_key:
-                if key is None:
-                    continue
-                if self.dedupe.holder(key) is not None or key in seen:
-                    # nextval is not undone when the insert rolls back.
-                    self.next_id += len(normed.entrypoint)
-                    raise errors.DuplicateJobError(normed.dedupe_key)
-                seen.add(key)
+            keys = [key for key in normed.dedupe_key if key is not None]
+            if len(set(keys)) < len(keys) or any(self.dedupe.holder(key) for key in keys):
+                # nextval is not undone when the insert rolls back.
+                self.next_id += len(normed.entrypoint)
+                raise errors.DuplicateJobError(normed.dedupe_key)
             return
         if on_conflict == "skip":
             return
@@ -267,20 +262,6 @@ class JobTable:
             reject_repeated_dedupe_keys(normed.dedupe_key)
             return
         assert_never(on_conflict)
-
-    def insert_one(
-        self,
-        normed: NormedEnqueueParam,
-        index: int,
-        on_conflict: OnConflict,
-        now: datetime,
-        execute_after: datetime,
-    ) -> InsertOutcome:
-        key = normed.dedupe_key[index]
-        holder = None if key is None else self.dedupe.holder(key)
-        if holder is not None:
-            return self.resolve_conflict(normed, index, on_conflict, holder)
-        return self.append_job(normed, index, now, key, execute_after)
 
     def resolve_conflict(
         self,
@@ -468,12 +449,7 @@ class JobTable:
     def claim_requeue(self, ids: list[JobId]) -> list[JobRow]:
         claimed: set[str] = set()
         pending: list[JobRow] = []
-        seen: set[int] = set()
-        for raw_id in ids:
-            job_id = int(raw_id)
-            if job_id in seen:
-                continue
-            seen.add(job_id)
+        for job_id in dict.fromkeys(map(int, ids)):
             row = self.rows.get(job_id)
             if row is None or row.status != "failed":
                 continue
@@ -601,10 +577,9 @@ class JobTable:
         return max(min(beats) + heartbeat_timeout - now, timedelta(0))
 
     def queue_size(self) -> list[models.QueueStatistics]:
-        counts: dict[QueueSizeGroup, int] = {}
-        for job in self.rows.values():
-            group = QueueSizeGroup(job.entrypoint, job.priority, job.status)
-            counts[group] = counts.get(group, 0) + 1
+        counts = Counter(
+            QueueSizeGroup(job.entrypoint, job.priority, job.status) for job in self.rows.values()
+        )
         ordered = sorted(
             counts,
             key=lambda group: (
