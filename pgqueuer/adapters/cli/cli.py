@@ -5,7 +5,7 @@ import contextlib
 import functools
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -163,6 +163,16 @@ async def yield_queries(ctx: Context) -> AsyncGenerator[queries.Queries, None]:
         yield entered
 
 
+def with_queries(ctx: Context, use: Callable[[queries.Queries], Awaitable[T]]) -> T:
+    """Connect, await *use* on the Queries, disconnect, and return its result."""
+
+    async def run() -> T:
+        async with yield_queries(ctx) as q:
+            return await use(q)
+
+    return asyncio_run(run())
+
+
 def tablefmt() -> str:
     """Tabulate table format; PGQUEUER_TABLEFMT preferred, legacy TABLEFMT honored."""
     return os.environ.get("PGQUEUER_TABLEFMT", os.environ.get("TABLEFMT", "pretty"))
@@ -291,18 +301,16 @@ def install(
 ) -> None:
     config = app_config(ctx)
     durability = config.settings.durability if durability is None else durability
-    settings = config.settings.model_copy(update={"durability": durability})
 
-    async def run() -> bool:
-        async with yield_queries(ctx) as q:
-            if await q.schema_is_installed():
-                return False
-            await q.install(create_schema=create_schema, durability=durability)
-            return True
+    async def install_if_absent(q: queries.Queries) -> bool:
+        if await q.schema_is_installed():
+            return False
+        await q.install(create_schema=create_schema, durability=durability)
+        return True
 
-    if not asyncio_run(run()):
+    if not with_queries(ctx, install_if_absent):
         typer.secho(
-            f"PgQueuer is already installed ({located(settings)}). "
+            f"PgQueuer is already installed ({located(config.settings)}). "
             "Run 'pgq upgrade' to bring it up to date.",
             err=True,
         )
@@ -350,27 +358,19 @@ def verify(
         help="Expected object state: 'present' or 'absent'.",
     ),
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            if expect is VerifyMode.PRESENT:
-                code = await verify_present(q)
-            elif expect is VerifyMode.ABSENT:
-                code = await verify_absent(q)
-            else:
-                assert_never(expect)
-            raise typer.Exit(code=code)
-
-    asyncio_run(run())
+    if expect is VerifyMode.PRESENT:
+        code = with_queries(ctx, verify_present)
+    elif expect is VerifyMode.ABSENT:
+        code = with_queries(ctx, verify_absent)
+    else:
+        assert_never(expect)
+    raise typer.Exit(code=code)
 
 
 def uninstall(
     ctx: Context,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            await q.uninstall()
-
-    asyncio_run(run())
+    with_queries(ctx, lambda q: q.uninstall())
     typer.secho("Uninstalled PgQueuer schema.", err=True)
 
 
@@ -399,12 +399,10 @@ def upgrade(
     widen_id = config.settings.widen_id if widen_id is None else widen_id
     settings = config.settings.model_copy(update={"widen_id": widen_id})
 
-    async def run() -> schema_model.Plan:
-        async with yield_queries(ctx) as q:
-            return await (q.plan_upgrade if plan else q.apply_upgrade)(widen_id)
-
     try:
-        applied = asyncio_run(run())
+        applied = with_queries(
+            ctx, lambda q: (q.plan_upgrade if plan else q.apply_upgrade)(widen_id)
+        )
     except errors.SchemaDriftError as drift:
         # The one failure here addressed to an operator rather than a developer.
         typer.secho(f"error: {drift}", err=True, fg=typer.colors.RED)
@@ -428,14 +426,10 @@ def dashboard(
         raise typer.BadParameter("--json prints once; drop --interval.")
     interval_td = timedelta(seconds=interval) if interval is not None else None
 
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            if as_json:
-                print(to_json(await q.log_statistics(limit)).decode())
-            else:
-                await fetch_and_display(q, interval_td, limit)
-
-    asyncio_run(run())
+    if as_json:
+        print(to_json(with_queries(ctx, lambda q: q.log_statistics(limit))).decode())
+    else:
+        with_queries(ctx, lambda q: fetch_and_display(q, interval_td, limit))
 
 
 def web(
@@ -481,11 +475,10 @@ def listen(
         help="Channel to listen on; defaults to the one PgQueuer notifies on.",
     ),
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            await display_pg_channel(q.driver, types.Channel(channel or q.qbe.settings.channel))
-
-    asyncio_run(run())
+    with_queries(
+        ctx,
+        lambda q: display_pg_channel(q.driver, types.Channel(channel or q.qbe.settings.channel)),
+    )
 
 
 def run(
@@ -597,19 +590,18 @@ def schedules(
     ),
     as_json: JsonFlag = False,
 ) -> None:
-    async def run_async() -> None:
-        async with yield_queries(ctx) as q:
-            if remove:
-                schedule_ids = {types.ScheduleId(int(x)) for x in remove if x.isdecimal()}
-                schedule_names = {types.CronEntrypoint(x) for x in remove if not x.isdecimal()}
-                await q.delete_schedule(schedule_ids, schedule_names)
-            current = await q.peek_schedule()
-            if as_json:
-                print(to_json(current).decode())
-            else:
-                await display_schedule(current)
+    async def remove_and_display(q: queries.Queries) -> None:
+        if remove:
+            schedule_ids = {types.ScheduleId(int(x)) for x in remove if x.isdecimal()}
+            schedule_names = {types.CronEntrypoint(x) for x in remove if not x.isdecimal()}
+            await q.delete_schedule(schedule_ids, schedule_names)
+        current = await q.peek_schedule()
+        if as_json:
+            print(to_json(current).decode())
+        else:
+            await display_schedule(current)
 
-    asyncio_run(run_async())
+    with_queries(ctx, remove_and_display)
 
 
 def queue(
@@ -633,30 +625,29 @@ def queue(
         help="On dedupe-key conflict: 'raise' exits with an error, 'skip' exits 0 silently.",
     ),
 ) -> None:
-    async def run_async() -> None:
-        # For a single job, skip mode subsumes raise mode: a None result is
-        # exactly the duplicate case, so on_conflict only decides the exit.
-        async with yield_queries(ctx) as q:
-            (job_id,) = await q.enqueue(
-                entrypoint,
-                None if payload is None else payload.encode(),
-                priority=0,
-                execute_after=timedelta(seconds=0),
-                dedupe_key=dedupe_key,
-                on_conflict="skip",
-            )
+    # For a single job, skip mode subsumes raise mode: a None result is
+    # exactly the duplicate case, so on_conflict only decides the exit.
+    (job_id,) = with_queries(
+        ctx,
+        lambda q: q.enqueue(
+            entrypoint,
+            None if payload is None else payload.encode(),
+            priority=0,
+            execute_after=timedelta(seconds=0),
+            dedupe_key=dedupe_key,
+            on_conflict="skip",
+        ),
+    )
 
-        if job_id is not None:
-            print(f"Enqueued job {job_id}.")
-        elif on_conflict is OnConflictChoice.SKIP:
-            print(f"Skipped: duplicate dedupe_key {dedupe_key!r}.")
-        elif on_conflict is OnConflictChoice.RAISE:
-            typer.secho(f"Error: duplicate dedupe_key {dedupe_key!r}.", err=True)
-            raise typer.Exit(code=1)
-        else:
-            assert_never(on_conflict)
-
-    asyncio_run(run_async())
+    if job_id is not None:
+        print(f"Enqueued job {job_id}.")
+    elif on_conflict is OnConflictChoice.SKIP:
+        print(f"Skipped: duplicate dedupe_key {dedupe_key!r}.")
+    elif on_conflict is OnConflictChoice.RAISE:
+        typer.secho(f"Error: duplicate dedupe_key {dedupe_key!r}.", err=True)
+        raise typer.Exit(code=1)
+    else:
+        assert_never(on_conflict)
 
 
 def failed(
@@ -664,41 +655,31 @@ def failed(
     limit: Limit = 25,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            rows = await q.list_failed_jobs(limit=limit)
-        print_report(
-            rows,
-            as_json,
-            "No failed jobs.",
-            ["ID", "Entrypoint", "Attempts", "Created", "Payload bytes"],
-            lambda j: [
-                j.id,
-                j.entrypoint,
-                j.attempts,
-                local_time(j.created),
-                len(j.payload) if j.payload else 0,
-            ],
-            json_item=job_json,
-        )
-
-    asyncio_run(run())
+    rows = with_queries(ctx, lambda q: q.list_failed_jobs(limit=limit))
+    print_report(
+        rows,
+        as_json,
+        "No failed jobs.",
+        ["ID", "Entrypoint", "Attempts", "Created", "Payload bytes"],
+        lambda j: [
+            j.id,
+            j.entrypoint,
+            j.attempts,
+            local_time(j.created),
+            len(j.payload) if j.payload else 0,
+        ],
+        json_item=job_json,
+    )
 
 
 def requeue(
     ctx: Context,
     ids: list[int] = typer.Argument(..., help="Job IDs to re-queue."),
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            typed_ids = [types.JobId(i) for i in ids]
-            await q.requeue_jobs(typed_ids)
-            print(
-                f"Sent {len(typed_ids)} job ID(s) to re-queue. "
-                "Only jobs with status 'failed' move to 'queued'."
-            )
-
-    asyncio_run(run())
+    with_queries(ctx, lambda q: q.requeue_jobs([types.JobId(i) for i in ids]))
+    print(
+        f"Sent {len(ids)} job ID(s) to re-queue. Only jobs with status 'failed' move to 'queued'."
+    )
 
 
 def stale(
@@ -712,108 +693,94 @@ def stale(
     limit: Limit = 25,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            rows = await InsightsService(q).stale_jobs(timedelta(seconds=threshold), limit)
-        print_report(
-            rows,
-            as_json,
-            "No stale jobs.",
-            [
-                "ID",
-                "Entrypoint",
-                "Queue manager",
-                "Heartbeat",
-                "Seconds since heartbeat",
-            ],
-            lambda j: [
-                j.id,
-                j.entrypoint,
-                j.queue_manager_id,
-                local_time(j.heartbeat),
-                round(j.seconds_since_heartbeat),
-            ],
-        )
-
-    asyncio_run(run())
+    rows = with_queries(
+        ctx, lambda q: InsightsService(q).stale_jobs(timedelta(seconds=threshold), limit)
+    )
+    print_report(
+        rows,
+        as_json,
+        "No stale jobs.",
+        [
+            "ID",
+            "Entrypoint",
+            "Queue manager",
+            "Heartbeat",
+            "Seconds since heartbeat",
+        ],
+        lambda j: [
+            j.id,
+            j.entrypoint,
+            j.queue_manager_id,
+            local_time(j.heartbeat),
+            round(j.seconds_since_heartbeat),
+        ],
+    )
 
 
 def workers(
     ctx: Context,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            active = await InsightsService(q).active_workers()
-        print_report(
-            active,
-            as_json,
-            "No workers are holding picked jobs.",
-            [
-                "Queue manager",
-                "Picked jobs",
-                "Oldest heartbeat",
-                "Newest heartbeat",
-                "Entrypoints",
-            ],
-            lambda w: [
-                w.queue_manager_id,
-                w.active_jobs,
-                local_time(w.oldest_heartbeat),
-                local_time(w.newest_heartbeat),
-                ", ".join(w.entrypoints),
-            ],
-        )
-
-    asyncio_run(run())
+    active = with_queries(ctx, lambda q: InsightsService(q).active_workers())
+    print_report(
+        active,
+        as_json,
+        "No workers are holding picked jobs.",
+        [
+            "Queue manager",
+            "Picked jobs",
+            "Oldest heartbeat",
+            "Newest heartbeat",
+            "Entrypoints",
+        ],
+        lambda w: [
+            w.queue_manager_id,
+            w.active_jobs,
+            local_time(w.oldest_heartbeat),
+            local_time(w.newest_heartbeat),
+            ", ".join(w.entrypoints),
+        ],
+    )
 
 
 def backlog(
     ctx: Context,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            ages = await InsightsService(q).queue_age()
-        print_report(
-            ages,
-            as_json,
-            "No queued jobs.",
-            [
-                "Entrypoint",
-                "Queued",
-                "Oldest created",
-                "Oldest age (s)",
-                "Average age (s)",
-            ],
-            lambda a: [
-                a.entrypoint,
-                a.queued_count,
-                local_time(a.oldest_created),
-                round(a.oldest_age_seconds),
-                round(a.avg_age_seconds),
-            ],
-        )
-
-    asyncio_run(run())
+    ages = with_queries(ctx, lambda q: InsightsService(q).queue_age())
+    print_report(
+        ages,
+        as_json,
+        "No queued jobs.",
+        [
+            "Entrypoint",
+            "Queued",
+            "Oldest created",
+            "Oldest age (s)",
+            "Average age (s)",
+        ],
+        lambda a: [
+            a.entrypoint,
+            a.queued_count,
+            local_time(a.oldest_created),
+            round(a.oldest_age_seconds),
+            round(a.avg_age_seconds),
+        ],
+    )
 
 
 def size(
     ctx: Context,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            sizes = await InsightsService(q).queue_size()
-        print_report(
-            sizes,
-            as_json,
-            "No jobs in the queue.",
-            ["Entrypoint", "Status", "Priority", "Count"],
-            lambda s: [s.entrypoint, s.status, s.priority, s.count],
-        )
-
-    asyncio_run(run())
+    sizes = with_queries(ctx, lambda q: InsightsService(q).queue_size())
+    print_report(
+        sizes,
+        as_json,
+        "No jobs in the queue.",
+        ["Entrypoint", "Status", "Priority", "Count"],
+        lambda s: [s.entrypoint, s.status, s.priority, s.count],
+    )
 
 
 def throughput(
@@ -826,20 +793,16 @@ def throughput(
     ),
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            totals = await q.throughput_summary(
-                None if period is None else timedelta(seconds=period)
-            )
-        print_report(
-            totals,
-            as_json,
-            "No processed jobs.",
-            ["Entrypoint", "Status", "Total"],
-            lambda t: [t.entrypoint, t.status, t.total_count],
-        )
-
-    asyncio_run(run())
+    totals = with_queries(
+        ctx, lambda q: q.throughput_summary(None if period is None else timedelta(seconds=period))
+    )
+    print_report(
+        totals,
+        as_json,
+        "No processed jobs.",
+        ["Entrypoint", "Status", "Total"],
+        lambda t: [t.entrypoint, t.status, t.total_count],
+    )
 
 
 def log(
@@ -850,31 +813,26 @@ def log(
     ),
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            if exceptions:
-                entries = await InsightsService(q).exception_logs(limit)
-            else:
-                rows = await q.driver.fetch(q.qbq.build_queue_log_query(), limit)
-                entries = [models.Log.model_validate(r) for r in rows]
-        print_report(
-            entries,
-            as_json,
-            "No log entries.",
-            ["Created", "Job ID", "Entrypoint", "Status", "Priority", "Error"],
-            lambda e: [
-                local_time(e.created),
-                e.job_id,
-                e.entrypoint,
-                e.status,
-                e.priority,
-                f"{e.traceback.exception_type}: {e.traceback.exception_message}"
-                if e.traceback
-                else "",
-            ],
-        )
+    async def newest_entries(q: queries.Queries) -> list[models.Log]:
+        if exceptions:
+            return await InsightsService(q).exception_logs(limit)
+        rows = await q.driver.fetch(q.qbq.build_queue_log_query(), limit)
+        return [models.Log.model_validate(r) for r in rows]
 
-    asyncio_run(run())
+    print_report(
+        with_queries(ctx, newest_entries),
+        as_json,
+        "No log entries.",
+        ["Created", "Job ID", "Entrypoint", "Status", "Priority", "Error"],
+        lambda e: [
+            local_time(e.created),
+            e.job_id,
+            e.entrypoint,
+            e.status,
+            e.priority,
+            f"{e.traceback.exception_type}: {e.traceback.exception_message}" if e.traceback else "",
+        ],
+    )
 
 
 def jobs(
@@ -883,55 +841,47 @@ def jobs(
     offset: int = typer.Option(0, "--offset", help="Skip this many jobs first."),
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            rows = await InsightsService(q).browse_queue(limit, offset)
-        print_report(
-            rows,
-            as_json,
-            "No jobs in the queue.",
-            [
-                "ID",
-                "Entrypoint",
-                "Status",
-                "Priority",
-                "Attempts",
-                "Created",
-                "Execute after",
-                "Payload bytes",
-            ],
-            lambda j: [
-                j.id,
-                j.entrypoint,
-                j.status,
-                j.priority,
-                j.attempts,
-                local_time(j.created),
-                local_time(j.execute_after),
-                len(j.payload) if j.payload else 0,
-            ],
-            json_item=job_json,
-        )
-
-    asyncio_run(run())
+    rows = with_queries(ctx, lambda q: InsightsService(q).browse_queue(limit, offset))
+    print_report(
+        rows,
+        as_json,
+        "No jobs in the queue.",
+        [
+            "ID",
+            "Entrypoint",
+            "Status",
+            "Priority",
+            "Attempts",
+            "Created",
+            "Execute after",
+            "Payload bytes",
+        ],
+        lambda j: [
+            j.id,
+            j.entrypoint,
+            j.status,
+            j.priority,
+            j.attempts,
+            local_time(j.created),
+            local_time(j.execute_after),
+            len(j.payload) if j.payload else 0,
+        ],
+        json_item=job_json,
+    )
 
 
 def tables(
     ctx: Context,
     as_json: JsonFlag = False,
 ) -> None:
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            infos = await InsightsService(q).schema_info()
-        print_report(
-            infos,
-            as_json,
-            "No PgQueuer tables found.",
-            ["Table", "Persistence", "Estimated rows", "Total size"],
-            lambda t: [t.table_name, t.persistence, t.estimated_rows, t.total_size],
-        )
-
-    asyncio_run(run())
+    infos = with_queries(ctx, lambda q: InsightsService(q).schema_info())
+    print_report(
+        infos,
+        as_json,
+        "No PgQueuer tables found.",
+        ["Table", "Persistence", "Estimated rows", "Total size"],
+        lambda t: [t.table_name, t.persistence, t.estimated_rows, t.total_size],
+    )
 
 
 def durability(
@@ -939,12 +889,7 @@ def durability(
     durability: sql_cmd.DurabilityArgument,
 ) -> None:
     """Switch durability level of PgQueuer tables without data loss."""
-
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            await q.alter_durability(durability)
-
-    asyncio_run(run())
+    with_queries(ctx, lambda q: q.alter_durability(durability))
     typer.secho(f"Set PgQueuer durability to {durability.value}.", err=True)
 
 
@@ -953,12 +898,10 @@ def optimize_autovacuum(
     rollback: bool = typer.Option(False, help="Reset to defaults instead."),
 ) -> None:
     """Apply or revert recommended autovacuum settings."""
-
-    async def run() -> None:
-        async with yield_queries(ctx) as q:
-            await (q.optimize_autovacuum_rollback() if rollback else q.optimize_autovacuum())
-
-    asyncio_run(run())
+    with_queries(
+        ctx,
+        lambda q: q.optimize_autovacuum_rollback() if rollback else q.optimize_autovacuum(),
+    )
     typer.secho(
         "Reset autovacuum settings to defaults."
         if rollback
