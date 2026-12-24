@@ -353,7 +353,7 @@ class InMemoryQueries:
         free = [
             ep
             for ep, limit in zip(entrypoints, limits, strict=True)
-            if limit <= 0 or picked.get(ep, 0) < limit
+            if limit <= 0 or picked[ep] < limit
         ]
         return int(self.job_table.has_due(free, utc_now()))
 
