@@ -33,6 +33,8 @@ easier to read.
 
 - Read the affected code and tests first. Reuse existing patterns; keep changes within scope.
   Avoid speculative abstractions, unrelated cleanup, and dependencies without a concrete need.
+- A fix needs a user report, or a failure that you can reproduce under realistic load. For
+  a rare case with a small effect, state the limit in `docs/` and add no code.
 - Prefer clear names and straightforward control flow. Optimize only against measured needs.
   Follow [PEP 8](https://peps.python.org/pep-0008/) where project conventions do not override it.
 - Annotate signatures. Keep types precise; use typed access and protocols instead of
