@@ -22,10 +22,6 @@
 
 ### Changed
 
-- `enqueue()` raises `TypeError` for a payload of an unsupported type, such as
-  a `dict`. The message tells you to encode it first. Before, psycopg could
-  store a `psycopg.Binary` or a `tuple`. Pass `bytes`, a pydantic model or
-  `None`.
 - `DuplicateJobError` has a message. For an enqueue, it lists the first 10
   dedupe keys in the call, not only the duplicates, and names
   `on_conflict='skip'`. Before, it was empty.
