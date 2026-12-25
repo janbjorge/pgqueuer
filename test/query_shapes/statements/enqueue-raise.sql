@@ -22,6 +22,8 @@ inserted AS (
     SELECT id, priority, entrypoint, payload, execute_after + NOW(),
         dedupe_key, headers, 'queued'
     FROM input
+    -- One common key order: two calls that share dedupe keys cannot deadlock.
+    ORDER BY dedupe_key, ord
 
     RETURNING id, entrypoint, priority, dedupe_key
 ),
