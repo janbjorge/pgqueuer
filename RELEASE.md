@@ -54,8 +54,8 @@
 
 ### Fixed
 
-- A cancel is not lost when a worker claims or retries the job at the same
-  time, or gets the NOTIFY before it registers the job.
+- A cancel request is kept when a worker claims or retries the job at the same
+  time.
 - A retry that is sent again does not requeue the next attempt.
 - A worker claims its own job again when the reply to the claim was lost.
   Before, that job could fill `max_concurrent_tasks`.
