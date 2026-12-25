@@ -1,3 +1,6 @@
+from typing import Any
+
+import psycopg
 import pytest
 
 from pgqueuer import db, queries
@@ -19,3 +22,10 @@ async def test_queries_batch_put(
     )
 
     assert sum(x.count for x in q.queue_size()) == N
+
+
+async def test_enqueue_stores_a_psycopg_binary(pgdriver: db.SyncDriver) -> None:
+    payload: Any = psycopg.Binary(b"x")
+    queries.SyncQueries(pgdriver).enqueue("placeholder", payload)
+    (row,) = pgdriver.fetch("SELECT payload FROM pgqueuer")
+    assert row["payload"] == b"x"

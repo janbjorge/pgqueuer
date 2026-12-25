@@ -13,21 +13,14 @@ EnqueuePayload: TypeAlias = bytes | BaseModel | None
 
 
 def encode_payload(payload: EnqueuePayload | bytearray | memoryview) -> bytes | None:
-    """Return the stored form of *payload*. A model becomes its JSON.
-
-    Raises TypeError for a value that the payload column cannot hold, such as a dict.
-    """
+    """Return the stored form of *payload*. A model becomes its JSON."""
     if isinstance(payload, BaseModel):
         return payload.model_dump_json().encode()
     if isinstance(payload, (bytearray, memoryview)):
         return bytes(payload)
-    # psycopg stores a str, so callers can depend on it although the type does not allow it.
-    if payload is None or isinstance(payload, (bytes, str)):
-        return payload
-    raise TypeError(
-        f"The payload must be bytes, a pydantic model or None, not {type(payload).__name__}. "
-        "Encode it first, for example with json.dumps(payload).encode()."
-    )
+    # The driver judges any other value. psycopg stores a str or a psycopg.Binary, so
+    # callers can depend on it although the type does not allow it.
+    return payload
 
 
 def decode_payload(payload: bytes | None, model: type[PayloadModel]) -> PayloadModel:
