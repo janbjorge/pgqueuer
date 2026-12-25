@@ -28,9 +28,9 @@
 ### Fixed
 
 - The job log, heartbeat, cancel, `requeue_jobs` and
-  `clear_queue(entrypoint)` statements lock their rows in id order. Before,
-  two of them on the same jobs could deadlock. The median time of the job
-  log, heartbeat and cancel statements is 7-18% higher. A large
+  `clear_queue(entrypoint)` statements lock their rows in id order. Before, a
+  bulk cancel or a `clear_queue(entrypoint)` on running jobs could deadlock in
+  rare cases. Load tests showed no measurable change in throughput. A large
   `clear_queue(entrypoint)` is slower, because it locks all its rows first.
   A deadlock is still possible with
   `enqueue(on_conflict="update_priority")`, and in rare cases with the claim

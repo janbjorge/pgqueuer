@@ -138,6 +138,8 @@ await queries.requeue_jobs([JobId(42), JobId(43)])
 - Any worker can pick up the re-queued job.
 - If its `dedupe_key` is already on a queued or picked job, requeue raises
   unique violation `23505` and every id in the call stays `failed`.
+- If a batch enqueue sends the same dedupe keys at the same moment, PostgreSQL can stop one
+  of the two calls with a deadlock error (`40P01`). That call changes nothing. Run it again.
 - If `DatabaseRetryEntrypointExecutor` is configured, the job gets a full new set of retry
   attempts.
 
