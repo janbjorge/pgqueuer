@@ -52,8 +52,6 @@
 - The `psycopg` extra requires `psycopg>=3.2.4`. Older releases lose a NOTIFY
   that arrives while a query runs. A healthy worker then failed its health
   check, or lost a cancel.
-- PgQueuer does not read the schema from a bare `DB_SCHEMA` environment
-  variable. Set `PGQUEUER_SCHEMA`. Before, `DB_SCHEMA` won over it.
 - `pgq web` waits at most 5 seconds for open requests when it stops. Before,
   an open event stream stopped the shutdown.
 - The dashboard answers `422` for an id, page or `stale_after` value that is
