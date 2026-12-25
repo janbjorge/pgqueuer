@@ -63,7 +63,7 @@
   queue manager. Before, it cancelled and deleted them.
 - `pgq sql upgrade` rebuilds the claim index `ep_prio_id_idx`. If you used
   that script to upgrade to v2.3.0 or later, run it again.
-- An exception whose `__str__` raises is logged, retried and traced.
+- An exception whose `__str__` raises is logged and retried.
 - The listener health check waits before it retries a probe that failed at
   once.
 - `job_status` returns the status that was written last. Before, a
