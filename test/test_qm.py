@@ -189,6 +189,28 @@ async def test_periodic_log_aggregation_loops_until_shutdown() -> None:
     assert calls == 3
 
 
+async def test_periodic_log_aggregation_keeps_jobs_logged_during_the_call() -> None:
+    """A job logged while aggregate_logs runs is folded in on the next tick."""
+    calls = 0
+    qm: QueueManager
+
+    class Stub:
+        async def aggregate_logs(self) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                qm.jobs_logged += 1
+            else:
+                qm.shutdown.set()
+
+    qm = QueueManager(queries=Stub(), channel=Channel("test"))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    qm.jobs_logged = 1
+    async with asyncio.timeout(1):
+        await qm._run_periodic_log_aggregation(timedelta(seconds=0))
+    assert calls == 2
+    assert qm.jobs_logged == 0
+
+
 async def test_periodic_log_aggregation_skips_when_idle() -> None:
     """No job logged since the last tick means aggregate_logs is never called."""
     calls = 0

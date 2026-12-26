@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import NamedTuple, assert_never, get_args
 
@@ -50,7 +50,7 @@ class JobRow:
     ready_token: int = 0
 
     def due(self, now: datetime) -> bool:
-        """Whether ``execute_after`` has been reached; matches ``QueryQueueBuilder.due``."""
+        """Whether ``execute_after`` has been reached; matches ``dequeue.due``."""
         return self.execute_after <= now
 
     def to_model(self) -> models.Job:
@@ -221,9 +221,11 @@ class JobTable:
     rows: dict[int, JobRow] = dataclasses.field(default_factory=dict)
     dedupe: DedupeIndex = dataclasses.field(default_factory=DedupeIndex)
     next_id: int = 1
-    ready: dict[QueueEntrypoint, ReadyLane] = dataclasses.field(default_factory=dict)
+    ready: defaultdict[QueueEntrypoint, ReadyLane] = dataclasses.field(
+        default_factory=lambda: defaultdict(ReadyLane)
+    )
     picked: dict[int, JobRow] = dataclasses.field(default_factory=dict)
-    picked_by_entrypoint: dict[QueueEntrypoint, int] = dataclasses.field(default_factory=dict)
+    picked_by_entrypoint: Counter[QueueEntrypoint] = dataclasses.field(default_factory=Counter)
 
     def insert(
         self,
@@ -278,7 +280,7 @@ class JobTable:
         if normed.priority[index] > job.priority:
             job.priority = normed.priority[index]
             if job.status == "queued":
-                lane = self.lane(job.entrypoint)
+                lane = self.ready[job.entrypoint]
                 lane.retire(job)
                 lane.add(job)
         return InsertOutcome(JobId(job.id), None)
@@ -313,15 +315,8 @@ class JobTable:
         if key is not None:
             self.dedupe.remember(job_id, key)
         self.rows[job_id] = row
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
         return InsertOutcome(JobId(job_id), row)
-
-    def lane(self, entrypoint: QueueEntrypoint) -> ReadyLane:
-        ready = self.ready.get(entrypoint)
-        if ready is None:
-            ready = ReadyLane()
-            self.ready[entrypoint] = ready
-        return ready
 
     def live_picks(
         self,
@@ -362,7 +357,7 @@ class JobTable:
     ) -> list[JobRow]:
         chosen: list[JobRow] = []
         for entrypoint, params in entrypoints.items():
-            cap = fresh_cap(params, self.picked_by_entrypoint.get(entrypoint, 0), remaining)
+            cap = fresh_cap(params, self.picked_by_entrypoint[entrypoint], remaining)
             if cap <= 0:
                 continue
             lane = self.ready.get(entrypoint)
@@ -390,10 +385,8 @@ class JobTable:
     ) -> None:
         for row in selected:
             if row.status != "picked":
-                self.picked_by_entrypoint[row.entrypoint] = (
-                    self.picked_by_entrypoint.get(row.entrypoint, 0) + 1
-                )
-                self.lane(row.entrypoint).retire(row)
+                self.picked_by_entrypoint[row.entrypoint] += 1
+                self.ready[row.entrypoint].retire(row)
                 self.picked[row.id] = row
             row.status = "picked"
             row.queue_manager_id = queue_manager_id
@@ -443,7 +436,7 @@ class JobTable:
         row.attempts += 1
         row.updated = now
         row.queue_manager_id = None
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
         return row
 
     def claim_requeue(self, ids: list[JobId]) -> list[JobRow]:
@@ -475,7 +468,7 @@ class JobTable:
         row.queue_manager_id = None
         row.cancel_requested = None
         self.dedupe.restore(row.id)
-        self.lane(row.entrypoint).add(row)
+        self.ready[row.entrypoint].add(row)
 
     def cancel(self, ids: list[JobId], now: datetime) -> list[JobRow]:
         removed: list[JobRow] = []
@@ -491,7 +484,7 @@ class JobTable:
             self.release(row)
             # A failed row left its lane when it was picked; a queued row leaves it now.
             if row.status == "queued":
-                self.lane(row.entrypoint).retire(row)
+                self.ready[row.entrypoint].retire(row)
             self.dedupe.forget(row.id)
             removed.append(row)
         return removed

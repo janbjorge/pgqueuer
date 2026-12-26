@@ -290,12 +290,9 @@ async def test_queue_size_order_matches(apgdriver: AsyncpgDriver) -> None:
     assert norm_value(await memory.queue_size()) == norm_value(await postgres.queue_size())
 
 
-async def test_enqueue_takes_bytes_like_and_rejects_dict(apgdriver: AsyncpgDriver) -> None:
-    rejected: Any = {"a": 1}
+async def test_enqueue_takes_bytes_like(apgdriver: AsyncpgDriver) -> None:
     accepted: Any = memoryview(b"1")
     for q in pair(apgdriver):
-        with pytest.raises(TypeError, match=r"json\.dumps"):
-            await q.enqueue("ep", rejected)
         await q.enqueue("ep", accepted)
         (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
         assert job.payload == b"1"

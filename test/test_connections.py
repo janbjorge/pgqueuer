@@ -6,11 +6,15 @@ absent (not None), so DSN parameters and libpq env vars keep full control.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Self
+from unittest.mock import Mock
 
 import pytest
 
 from pgqueuer.adapters import connections
+from pgqueuer.adapters.cli import cli
 from pgqueuer.adapters.cli.cli import AppConfig, create_default_queries_factory
 from pgqueuer.domain.settings import ConnectionSettings
 
@@ -130,6 +134,31 @@ class TestCliDefaultFactory:
             monkeypatch, AppConfig(pg_dsn="postgresql://x/y")
         )
         assert captured == {"dsn": "postgresql://x/y"}
+
+
+@pytest.mark.usefixtures("clean_connection_env")
+@pytest.mark.parametrize("asyncpg_installed", (True, False))
+async def test_cli_factory_keeps_import_error_of_the_command(
+    monkeypatch: pytest.MonkeyPatch, asyncpg_installed: bool
+) -> None:
+    """An ImportError in the command body reaches the caller, not the driver fallback."""
+
+    @asynccontextmanager
+    async def fake_asyncpg(dsn: str | None = None) -> AsyncGenerator[Mock, None]:
+        if not asyncpg_installed:
+            raise ImportError("asyncpg")
+        yield Mock()
+
+    @asynccontextmanager
+    async def fake_psycopg(dsn: str | None = None) -> AsyncGenerator[Mock, None]:
+        yield Mock(autocommit=True)
+
+    monkeypatch.setattr(cli, "connect_asyncpg", fake_asyncpg)
+    monkeypatch.setattr(cli, "connect_psycopg", fake_psycopg)
+
+    with pytest.raises(ImportError, match="from the command"):
+        async with create_default_queries_factory(AppConfig())():
+            raise ImportError("from the command")
 
 
 @pytest.mark.usefixtures("clean_connection_env")

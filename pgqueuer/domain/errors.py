@@ -58,17 +58,6 @@ class DuplicateJobError(PgqException):
         super().__init__(dedupe_key)
         self.dedupe_key = dedupe_key
 
-    def __str__(self) -> str:
-        keys = [repr(key) for key in self.dedupe_key if key is not None]
-        if not keys:
-            return "A different job holds the dedupe key of a job to requeue."
-        shown = ", ".join(keys[:10]) + (", ..." if len(keys) > 10 else "")
-        return (
-            "At least one dedupe key in the call is already in use or is repeated. "
-            f"Keys in the call: {shown}. "
-            "To skip such jobs, enqueue with on_conflict='skip'."
-        )
-
 
 class FailingListenerError(PgqException):
     """Raised when a listener fails to process a job."""

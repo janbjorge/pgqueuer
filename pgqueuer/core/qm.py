@@ -70,12 +70,6 @@ class QueueManager:
         default_factory=dict,
     )
 
-    # Cancels with no running job, kept from one poll to the next.
-    unmatched_cancels: set[types.JobId] = dataclasses.field(
-        init=False,
-        default_factory=set,
-    )
-
     # Incremented once per dispatched job; the periodic log-aggregation task
     # only calls the database when this is nonzero, so an idle worker never
     # round-trips an aggregation query for nothing.
@@ -125,9 +119,6 @@ class QueueManager:
         for jid in job_ids:
             if ctx := self.job_context.get(jid):
                 ctx.cancellation.cancel()
-            else:
-                # The job can be claimed by a dequeue whose reply is not here yet.
-                self.unmatched_cancels.add(jid)
 
     async def listener_healthy(
         self,
@@ -143,15 +134,15 @@ class QueueManager:
         this worker hasn't logged a job since the last tick: an idle worker has
         nothing new to fold in, and the advisory lock in ``aggregate_logs`` already
         serializes real work across workers. A failed attempt leaves ``jobs_logged``
-        set so the next tick retries instead of silently dropping the backlog; only
-        success resets it.
+        set so the next tick retries instead of silently dropping the backlog. Success
+        subtracts only the jobs counted before the call; later ones wait for the next tick.
         """
         while not self.shutdown.is_set():
-            if self.jobs_logged:
-                # A failure skips the reset, so the next interval tries again.
+            if logged := self.jobs_logged:
+                # A failure skips the subtraction, so the next interval tries again.
                 with suppress(Exception):
                     await self.queries.aggregate_logs()
-                    self.jobs_logged = 0
+                    self.jobs_logged -= logged
             with suppress(TimeoutError):
                 async with asyncio.timeout(interval.total_seconds() * random.uniform(0.8, 1.2)):  # noqa: S311 - timing jitter, not crypto
                     await self.shutdown.wait()
@@ -535,7 +526,6 @@ class QueueManager:
 
             async def poll() -> tuple[timedelta, set[asyncio.Task[object]]]:
                 """Start the jobs that are ready. Return the wait and the tasks that can end it."""
-                self.unmatched_cancels.clear()
                 async for job in self.fetch_jobs(
                     batch_size, max_concurrent_tasks, heartbeat_timeout
                 ):
@@ -547,7 +537,7 @@ class QueueManager:
                         resources=self.resources,
                     )
                     # A cancel that found the job picked is kept in its row (ADR-0029).
-                    if job.cancel_requested is not None or job.id in self.unmatched_cancels:
+                    if job.cancel_requested is not None:
                         context.cancellation.cancel()
                     self.job_context[job.id] = context
                     task = asyncio.create_task(self._dispatch(job, jbuff, hbuff, heartbeat_timeout))

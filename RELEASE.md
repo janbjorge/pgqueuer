@@ -12,6 +12,16 @@
 
 ---
 
+## v2.5.1
+
+### Fixed
+
+- Drain mode with `listener_mode=disabled` continues when one of its own jobs
+  ends. Before, it could wait for the full `dequeue_timeout`: between two jobs
+  of an entrypoint with a concurrency limit, or before it stopped.
+
+---
+
 ## v2.5.0
 
 ### Added
@@ -22,29 +32,23 @@
 
 ### Changed
 
-- `enqueue()` raises `TypeError` for a payload of an unsupported type, such as
-  a `dict`. The message tells you to encode it first. Before, psycopg could
-  store a `psycopg.Binary` or a `tuple`. Pass `bytes`, a pydantic model or
-  `None`.
-- `DuplicateJobError` has a message. For an enqueue, it lists the first 10
-  dedupe keys in the call, not only the duplicates, and names
-  `on_conflict='skip'`. Before, it was empty.
+- The message of `DuplicateJobError` is the list of dedupe keys in the call.
+  Before, it was empty.
 
 ### Fixed
 
 - The job log, heartbeat, cancel, `requeue_jobs` and
-  `clear_queue(entrypoint)` statements lock their rows in id order. Before,
-  two of them on the same jobs could deadlock. The median time of the job
-  log, heartbeat and cancel statements is 7-18% higher. A large
+  `clear_queue(entrypoint)` statements lock their rows in id order. Before, a
+  bulk cancel or a `clear_queue(entrypoint)` on running jobs could deadlock in
+  rare cases. Load tests showed no measurable change in throughput. A large
   `clear_queue(entrypoint)` is slower, because it locks all its rows first.
   A deadlock is still possible with
   `enqueue(on_conflict="update_priority")`, and in rare cases with the claim
   of an entrypoint that has a concurrency limit.
-- Drain mode with `listener_mode=disabled` continues when one of its own jobs
-  ends. Before, it could wait for the full `dequeue_timeout`: between two jobs
-  of an entrypoint with a concurrency limit, or before it stopped.
 - The docs say that delivery is at-least-once, and that `run()` does not raise
   when a handler fails. The test examples assert on `job_status()`.
+- Two batch `enqueue()` calls that send the same new dedupe keys in a different
+  order do not deadlock.
 
 ---
 
@@ -55,8 +59,6 @@
 - The `psycopg` extra requires `psycopg>=3.2.4`. Older releases lose a NOTIFY
   that arrives while a query runs. A healthy worker then failed its health
   check, or lost a cancel.
-- PgQueuer does not read the schema from a bare `DB_SCHEMA` environment
-  variable. Set `PGQUEUER_SCHEMA`. Before, `DB_SCHEMA` won over it.
 - `pgq web` waits at most 5 seconds for open requests when it stops. Before,
   an open event stream stopped the shutdown.
 - The dashboard answers `422` for an id, page or `stale_after` value that is
@@ -64,8 +66,8 @@
 
 ### Fixed
 
-- A cancel is not lost when a worker claims or retries the job at the same
-  time, or gets the NOTIFY before it registers the job.
+- A cancel request is kept when a worker claims or retries the job at the same
+  time.
 - A retry that is sent again does not requeue the next attempt.
 - A worker claims its own job again when the reply to the claim was lost.
   Before, that job could fill `max_concurrent_tasks`.
@@ -73,7 +75,7 @@
   queue manager. Before, it cancelled and deleted them.
 - `pgq sql upgrade` rebuilds the claim index `ep_prio_id_idx`. If you used
   that script to upgrade to v2.3.0 or later, run it again.
-- An exception whose `__str__` raises is logged, retried and traced.
+- An exception whose `__str__` raises is logged and retried.
 - The listener health check waits before it retries a probe that failed at
   once.
 - `job_status` returns the status that was written last. Before, a

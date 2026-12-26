@@ -1,7 +1,6 @@
 import asyncio
 import uuid
 from datetime import timedelta
-from typing import Any
 
 import pytest
 
@@ -200,30 +199,3 @@ async def test_cancel_sticks_when_a_claim_commits_during_it(
 
     rows = await apgdriver.fetch("SELECT cancel_requested FROM pgqueuer")
     assert rows[0]["cancel_requested"] is not None
-
-
-async def test_cancel_notified_before_the_job_is_registered(
-    queries: InMemoryQueries, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    qm = QueueManager(queries)
-    cancelled: list[bool] = []
-    claim = queries.dequeue
-
-    async def cancel_before_the_reply(*args: Any, **kwargs: Any) -> list[Job]:
-        jobs = await claim(*args, **kwargs)
-        if jobs:
-            await queries.mark_job_as_cancelled([job.id for job in jobs])
-            await asyncio.sleep(0.05)
-        return jobs
-
-    monkeypatch.setattr(queries, "dequeue", cancel_before_the_reply)
-
-    @qm.entrypoint("ep")
-    async def handler(job: Job) -> None:
-        cancelled.append(qm.get_context(job.id).cancellation.cancel_called)
-
-    await queries.enqueue(["ep"], [None], [0])
-    async with asyncio.timeout(5):
-        await qm.run(mode=QueueExecutionMode.drain)
-
-    assert cancelled in ([], [True])
