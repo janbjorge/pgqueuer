@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import patch
 
 import asyncpg
+import pytest
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.core.tm import TaskManager
@@ -25,7 +26,14 @@ from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.repository import EntrypointExecutionParameter
 from pgqueuer.qm import QueueManager
 from pgqueuer.queries import Queries
-from pgqueuer.types import JobId, OnFailure, QueueEntrypoint, QueueExecutionMode, QueueManagerId
+from pgqueuer.types import (
+    JobId,
+    ListenerMode,
+    OnFailure,
+    QueueEntrypoint,
+    QueueExecutionMode,
+    QueueManagerId,
+)
 
 
 def hour() -> timedelta:
@@ -222,8 +230,12 @@ async def test_stale_slot_is_recovered_inmemory() -> None:
     await stale_slot_is_recovered(InMemoryQueries(driver=InMemoryDriver()))
 
 
-async def drain_ends_when_last_job_end_races_the_check(q: RepositoryPort, driver: Driver) -> None:
-    """Drain mode stops once the last job's end is flushed, even if its NOTIFY beats the wait."""
+async def drain_ends_when_last_job_end_races_the_check(
+    q: RepositoryPort,
+    driver: Driver,
+    listener_mode: ListenerMode,
+) -> None:
+    """Drain mode stops once the last job's end is flushed, even if it lands before the wait."""
     qm = QueueManager(q)
     gate = Gate()
     qm.entrypoint("ep")(gate.enter)
@@ -252,16 +264,97 @@ async def drain_ends_when_last_job_end_races_the_check(q: RepositoryPort, driver
 
     with patch.object(qm, "_maybe_drain_shutdown", racing_check):
         async with guard():
-            await qm.run(dequeue_timeout=hour(), mode=QueueExecutionMode.drain)
+            await qm.run(
+                dequeue_timeout=hour(),
+                mode=QueueExecutionMode.drain,
+                listener_mode=listener_mode,
+            )
 
 
-async def test_drain_ends_when_last_job_end_races_the_check(apgdriver: Driver) -> None:
-    await drain_ends_when_last_job_end_races_the_check(Queries(apgdriver), apgdriver)
+@pytest.mark.parametrize("listener_mode", (ListenerMode.optional, ListenerMode.disabled))
+async def test_drain_ends_when_last_job_end_races_the_check(
+    apgdriver: Driver, listener_mode: ListenerMode
+) -> None:
+    await drain_ends_when_last_job_end_races_the_check(Queries(apgdriver), apgdriver, listener_mode)
 
 
-async def test_drain_ends_when_last_job_end_races_the_check_inmemory() -> None:
+@pytest.mark.parametrize("listener_mode", (ListenerMode.optional, ListenerMode.disabled))
+async def test_drain_ends_when_last_job_end_races_the_check_inmemory(
+    listener_mode: ListenerMode,
+) -> None:
     driver = InMemoryDriver()
-    await drain_ends_when_last_job_end_races_the_check(InMemoryQueries(driver=driver), driver)
+    await drain_ends_when_last_job_end_races_the_check(
+        InMemoryQueries(driver=driver), driver, listener_mode
+    )
+
+
+async def drain_refills_a_limited_entrypoint(
+    q: RepositoryPort,
+    listener_mode: ListenerMode,
+) -> None:
+    """A job end frees the only concurrency slot, and drain mode claims the next job."""
+    qm = QueueManager(q)
+    seen: list[JobId] = []
+
+    @qm.entrypoint("ep", concurrency_limit=1)
+    async def ep(job: Job) -> None:
+        seen.append(job.id)
+
+    ids = await q.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
+    async with guard():
+        await qm.run(
+            dequeue_timeout=hour(),
+            mode=QueueExecutionMode.drain,
+            listener_mode=listener_mode,
+        )
+    assert seen == ids
+
+
+@pytest.mark.parametrize("listener_mode", (ListenerMode.optional, ListenerMode.disabled))
+async def test_drain_refills_a_limited_entrypoint(
+    apgdriver: Driver, listener_mode: ListenerMode
+) -> None:
+    await drain_refills_a_limited_entrypoint(Queries(apgdriver), listener_mode)
+
+
+@pytest.mark.parametrize("listener_mode", (ListenerMode.optional, ListenerMode.disabled))
+async def test_drain_refills_a_limited_entrypoint_inmemory(listener_mode: ListenerMode) -> None:
+    await drain_refills_a_limited_entrypoint(
+        InMemoryQueries(driver=InMemoryDriver()), listener_mode
+    )
+
+
+async def test_drain_without_listener_waits_out_a_failed_poll() -> None:
+    """Job ends during an outage do not cut the pause between polls and use up the three tries."""
+    q = InMemoryQueries(driver=InMemoryDriver())
+    qm = QueueManager(q)
+    seen: list[JobId] = []
+    failed_polls = 0
+
+    @qm.entrypoint("ep")
+    async def ep(job: Job) -> None:
+        seen.append(job.id)
+        await asyncio.sleep(0.1 * len(seen))
+
+    ids = await q.enqueue(["ep"] * 3, [None] * 3, [0] * 3)
+    dequeue = q.dequeue
+
+    async def flaky_dequeue(*args: Any, **kwargs: Any) -> list[Job]:
+        nonlocal failed_polls
+        if seen and len(qm.job_context) > 0:
+            failed_polls += 1
+            raise OSError("database is down")
+        return await dequeue(*args, **kwargs)
+
+    with patch.object(q, "dequeue", flaky_dequeue):
+        async with guard():
+            await qm.run(
+                dequeue_timeout=hour(),
+                mode=QueueExecutionMode.drain,
+                listener_mode=ListenerMode.disabled,
+            )
+    assert sorted(seen) == sorted(ids)
+    assert failed_polls == 1
 
 
 async def worker_holds_one_job(q: RepositoryPort) -> None:

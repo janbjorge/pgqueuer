@@ -12,6 +12,16 @@
 
 ---
 
+## v2.5.1
+
+### Fixed
+
+- Drain mode with `listener_mode=disabled` continues when one of its own jobs
+  ends. Before, it could wait for the full `dequeue_timeout`: between two jobs
+  of an entrypoint with a concurrency limit, or before it stopped.
+
+---
+
 ## v2.5.0
 
 ### Added
